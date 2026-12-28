@@ -31,9 +31,17 @@ function toUrl(input) {
   return ENGINES[setting.engine][1] + encodeURIComponent(value);
 }
 
+/** Großes Favicon, ersatzweise der Anfangsbuchstabe. */
+function siteThumb(s) {
+  const letter = s.title[0].toUpperCase();
+  const box = h("div", { class: "thumb" }, s.icon ? null : letter);
+  if (s.icon) box.append(h("img", { class: "site-icon", src: s.icon, alt: "", onerror: () => box.replaceChildren(letter) }));
+  return box;
+}
+
 const siteCard = (s) =>
   h("a", { class: "card", href: proxyLink(s.url) },
-    h("div", { class: "thumb" }, s.title[0].toUpperCase()),
+    siteThumb(s),
     h("div", { class: "meta" }, h("strong", {}, s.title), h("small", {}, s.description)));
 
 /** Vorschaubild, ersatzweise die Anfangsbuchstaben. */
@@ -126,9 +134,11 @@ function proxyView(target) {
 
   const frame = h("iframe", { src: `${state.proxyOrigin}/host.html`, title: "Proxy", allow: "fullscreen" });
   const send = (message) => frame.contentWindow?.postMessage(message, state.proxyOrigin);
+  const open = (url) => send({
+    type: "open", url, wispPath: state.wispPath,
+    domains: state.user ? null : state.suggestions.flatMap((s) => s.domains),
+  });
   const address = h("input", { value: target, readonly: !state.user, "aria-label": "Adresse", spellcheck: "false" });
-  const notice = h("div", { class: "notice", hidden: true },
-    "Diese Adresse ist nicht freigegeben und bleibt ohne Konto blockiert.");
   const box = h("div", { class: "viewer" },
     h("div", { class: "toolbar" },
       toolButton("left", "Zurück", () => send({ type: "back" })),
@@ -138,21 +148,20 @@ function proxyView(target) {
       h("form", {
         onsubmit: (e) => {
           e.preventDefault();
-          if (state.user) send({ type: "open", url: toUrl(address.value), wispPath: state.wispPath });
+          if (state.user) open(toUrl(address.value));
         },
       }, address),
       toolButton("full", "Vollbild", () => box.requestFullscreen()),
       toolButton("close", "Schließen", () => (location.hash = "#/"))),
-    notice, frame);
+    frame);
 
   const onMessage = (event) => {
     if (event.origin !== state.proxyOrigin || event.source !== frame.contentWindow) return;
     const { type, url } = event.data ?? {};
-    if (type === "ready") send({ type: "open", url: target, wispPath: state.wispPath });
+    if (type === "ready") open(target);
     if (type === "url" && typeof url === "string") {
       if (document.activeElement !== address) address.value = url;
-      notice.hidden = Boolean(state.user) || guestAllowed(url);
-    }
+          }
   };
   window.addEventListener("message", onMessage);
   cleanup = () => window.removeEventListener("message", onMessage);
@@ -245,7 +254,23 @@ function settingsView() {
     ...(state.user ? [h("hr"), passwordForm()] : [])));
 }
 
+function hiddenBanners() {
+  try { return JSON.parse(localStorage.banners ?? "[]"); } catch { return []; }
+}
+
+function drawBanners() {
+  const hidden = hiddenBanners();
+  document.getElementById("banners").replaceChildren(...state.banners
+    .filter((b) => !hidden.includes(b.id))
+    .map((b) => h("div", { class: "banner" }, h("span", {}, b.text),
+      h("button", { class: "btn", "aria-label": "Hinweis schließen", onclick: () => {
+        try { localStorage.banners = JSON.stringify([...hiddenBanners(), b.id]); } catch {}
+        drawBanners();
+      } }, icon("close")))));
+}
+
 function drawChrome() {
+  drawBanners();
   const nav = (href, name, label) => h("a", { class: "btn", href }, icon(name), h("span", {}, label));
   document.getElementById("topnav").replaceChildren(...[
     state.user?.role === "admin" && nav("#/admin", "shield", "Admin"),
@@ -314,10 +339,14 @@ function route() {
   else if (page === "game") gameView(arg);
   else if (page === "login") loginView();
   else if (page === "settings") settingsView();
-  else if (page === "admin" && state.user?.role === "admin") adminView(view, state, refresh);
+  else if (page === "admin" && state.user?.role === "admin") adminView(view, arg, () => state, refresh);
   else homeView();
 }
 
+// Alles unter Header und Bannern rückt entsprechend nach unten.
+new ResizeObserver(([entry]) =>
+  document.documentElement.style.setProperty("--banners", `${entry.target.offsetHeight}px`),
+).observe(document.getElementById("banners"));
 await refresh();
 setupQuickSearch();
 addEventListener("hashchange", route);

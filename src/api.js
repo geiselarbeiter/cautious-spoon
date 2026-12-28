@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { changePassword, createSession, createUser, dropSessions, sessionFromSid, verifyLogin } from "./auth.js";
 import { loadLibrary } from "./library.js";
+import { fetchMeta } from "./meta.js";
 
 const DOMAIN = /^(?=.{3,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/;
 const text = (value, max, label) => {
@@ -21,7 +22,7 @@ function limiter(max, windowMs) {
   return check;
 }
 
-export function registerApi(app, { config, store, wispRouter }) {
+export function registerApi(app, { config, store, wispRouter, getMeta = fetchMeta }) {
   const secure = config.siteOrigin.startsWith("https:");
   const COOKIE = secure ? "__Host-sid" : "sid";
   const cookie = (value, maxAge) =>
@@ -59,6 +60,7 @@ export function registerApi(app, { config, store, wispRouter }) {
       suggestions: store.db.suggestions,
       categories: library.categories,
       games: allGames(),
+      banners: store.db.banners,
     };
   });
 
@@ -132,16 +134,23 @@ export function registerApi(app, { config, store, wispRouter }) {
 
   app.post("/api/admin/suggestions", admin, async (req, reply) => {
     try {
-      const url = new URL(text(req.body?.url, 500, "Adresse"));
+      let input = text(req.body?.url, 500, "Adresse");
+      if (!/^[a-z]+:\/\//i.test(input)) input = `https://${input}`;
+      const url = new URL(input);
       if (url.protocol !== "https:") throw new Error("Adresse muss mit https:// beginnen");
+      const meta = await getMeta(url.href);
+      // Leitet die Seite auf eine andere Domain weiter, ist diese mit freigegeben.
+      const hosts = [url, new URL(meta.finalUrl ?? url)].map((u) => u.hostname.replace(/^www\./, ""));
       const extra = String(req.body?.domains ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean);
-      const domains = [...new Set([url.hostname.replace(/^www\./, ""), ...extra])];
+      const domains = [...new Set([...hosts, ...extra])];
       const bad = domains.find((d) => !DOMAIN.test(d));
       if (bad) throw new Error(`Ungültige Domain: ${bad}`);
+      const own = (value, max) => String(value ?? "").trim().slice(0, max);
       store.db.suggestions.push({
         id: randomUUID(),
-        title: text(req.body?.title, 60, "Titel"),
-        description: String(req.body?.description ?? "").trim().slice(0, 120),
+        title: own(req.body?.title, 60) || meta.title || hosts[0],
+        description: own(req.body?.description, 120) || meta.description,
+        icon: meta.icon,
         url: url.href,
         domains,
       });
@@ -150,6 +159,22 @@ export function registerApi(app, { config, store, wispRouter }) {
     } catch (error) {
       return fail(reply, 400, error.message);
     }
+  });
+
+  app.post("/api/admin/banners", admin, async (req, reply) => {
+    try {
+      store.db.banners.push({ id: randomUUID(), text: text(req.body?.text, 300, "Text") });
+      store.save();
+      return { ok: true };
+    } catch (error) {
+      return fail(reply, 400, error.message);
+    }
+  });
+
+  app.delete("/api/admin/banners/:id", admin, async (req) => {
+    store.db.banners = store.db.banners.filter((b) => b.id !== req.params.id);
+    store.save();
+    return { ok: true };
   });
 
   app.delete("/api/admin/suggestions/:id", admin, async (req) => {

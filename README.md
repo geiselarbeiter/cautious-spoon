@@ -53,8 +53,10 @@ sudo docker compose up -d
 
 ## Zugriffsregeln
 
-- **Gäste:** nur Domains der geprüften Seiten. Das prüft der Server bei jeder Verbindung.
-  Lädt eine freigegebene Seite unvollständig, fehlt meist eine CDN-Domain (im Admin-Bereich ergänzen).
+- **Gäste:** können nur die freigegebenen Seiten ansteuern. Was diese Seiten selbst nachladen
+  (CDNs usw.), ist frei. Die Navigationssperre läuft im Browser und ist mit technischem Wissen
+  umgehbar. Serverseitig filtert für Gäste Cloudflare 1.1.1.3 Schadsoftware- und Erwachsenenseiten,
+  direkte IP-Adressen sind gesperrt.
 - **Angemeldet:** alle öffentlichen Adressen, Ports 80 und 443. Interne Netze sind gesperrt.
 - **Konten:** legen nur Admins an.
 

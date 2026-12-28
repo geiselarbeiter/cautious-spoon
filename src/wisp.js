@@ -1,6 +1,6 @@
 import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import { NodeTCPSocket } from "../node_modules/@mercuryworkshop/wisp-js/src/server/net.mjs";
-import { lookup } from "node:dns/promises";
+import { lookup, Resolver } from "node:dns/promises";
 import ipaddr from "ipaddr.js";
 import { sessionFromProxyToken } from "./auth.js";
 
@@ -11,14 +11,13 @@ Object.assign(wisp.options, {
   stream_limit_total: 200,
 });
 
+// Familienfilter von Cloudflare: liefert für Schadsoftware- und Erwachsenenseiten 0.0.0.0.
+const familyDns = new Resolver({ timeout: 3000, tries: 2 });
+familyDns.setServers(["1.1.1.3", "1.0.0.3"]);
+
 /** Nur öffentliche Adressen: kein localhost, kein internes Netz, keine Cloud-Metadaten. */
 export function isPublicIp(ip) {
   return ipaddr.isValid(ip) && ipaddr.process(ip).range() === "unicast";
-}
-
-export function hostAllowed(hostname, domains) {
-  const host = String(hostname).toLowerCase().replace(/\.$/, "");
-  return domains.some((d) => host === d || host.endsWith(`.${d}`));
 }
 
 async function defaultResolve(hostname) {
@@ -27,21 +26,24 @@ async function defaultResolve(hostname) {
   return address;
 }
 
-export function createWispRouter(store, { resolve = defaultResolve } = {}) {
+async function guestResolve(hostname) {
+  if (ipaddr.isValid(hostname)) throw new Error("Direkte IP-Adressen nur mit Konto");
+  const addresses = await familyDns.resolve4(hostname).catch(() => familyDns.resolve6(hostname));
+  if (!isPublicIp(addresses[0])) throw new Error("Vom Schutzfilter gesperrt");
+  return addresses[0];
+}
+
+export function createWispRouter(store, { resolve = defaultResolve, resolveGuest = guestResolve } = {}) {
   const open = new Map(); // Sitzung -> offene Verbindungen, damit Abmelden sofort wirkt
 
   function socketClass(token) {
     return class extends NodeTCPSocket {
       async connect() {
-        // Bei jedem Stream neu prüfen, damit Änderungen der Admins direkt gelten.
-        if (token) {
-          if (!sessionFromProxyToken(store, token)) throw new Error("Sitzung abgelaufen");
-        } else {
-          const domains = store.db.suggestions.flatMap((s) => s.domains);
-          if (!hostAllowed(this.hostname, domains)) throw new Error("Seite nicht freigegeben");
-        }
+        // Gäste: Seiten dürfen alles nachladen (CDNs usw.), aber nur über den Schutzfilter.
+        // Wohin Gäste navigieren dürfen, prüft die Proxy-Seite im Browser.
+        if (token && !sessionFromProxyToken(store, token)) throw new Error("Sitzung abgelaufen");
         // Geprüfte IP direkt verwenden (schützt vor DNS-Rebinding).
-        this.hostname = await resolve(this.hostname);
+        this.hostname = await (token ? resolve : resolveGuest)(this.hostname);
         return super.connect();
       }
     };

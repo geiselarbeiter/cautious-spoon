@@ -37,7 +37,7 @@ export async function createApp(config, store, options = {}) {
     () =>
       `default-src 'self'; img-src 'self' data: https:; frame-src ${config.proxyOrigin} https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
   );
-  registerApi(site.app, { config, store, wispRouter });
+  registerApi(site.app, { config, store, wispRouter, getMeta: options.getMeta });
   site.app.register(fastifyStatic, { root: join(ROOT, "public/site") });
 
   const proxy = await build((path) =>

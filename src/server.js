@@ -1,6 +1,7 @@
 import { loadConfig } from "./config.js";
 import { openStore } from "./store.js";
 import { createApp } from "./app.js";
+import { fetchMeta } from "./meta.js";
 
 const config = loadConfig();
 const store = openStore(config.dataDir);
@@ -15,3 +16,11 @@ for (const signal of ["SIGINT", "SIGTERM"])
     store.flush();
     process.exit(0);
   });
+
+// Fehlende Favicons (z. B. der Startseiten) im Hintergrund nachladen.
+for (const suggestion of store.db.suggestions.filter((s) => !s.icon)) {
+  const { icon, description } = await fetchMeta(suggestion.url);
+  suggestion.icon = icon;
+  suggestion.description ||= description;
+  store.saveSoon();
+}

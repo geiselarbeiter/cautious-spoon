@@ -16,6 +16,7 @@ export function openStore(dataDir) {
   }
 
   db.views ??= {};
+  db.banners ??= [];
   db.custom ??= []; // im Admin-Bereich eingetragene Spiele
   delete db.games; // Platzhalter der ersten Version
   delete db.categories;

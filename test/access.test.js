@@ -8,15 +8,15 @@ import { loadConfig } from "../src/config.js";
 import { openStore } from "../src/store.js";
 import { createApp } from "../src/app.js";
 import { createUser } from "../src/auth.js";
-import { hostAllowed, isPublicIp } from "../src/wisp.js";
+import { isPublicIp } from "../src/wisp.js";
+import { parseHead } from "../src/meta.js";
 
-test("nur öffentliche IPs und freigegebene Hosts", () => {
+test("nur öffentliche IPs, Metadaten", () => {
   for (const ip of ["127.0.0.1", "10.0.0.5", "172.17.0.1", "192.168.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "fd00::1", "0.0.0.0"])
     assert.equal(isPublicIp(ip), false, ip);
   assert.equal(isPublicIp("93.184.216.34"), true);
-  assert.equal(hostAllowed("de.wikipedia.org", ["wikipedia.org"]), true);
-  assert.equal(hostAllowed("evilwikipedia.org", ["wikipedia.org"]), false);
-  assert.equal(hostAllowed("wikipedia.org.evil.test", ["wikipedia.org"]), false);
+  const head = parseHead('<title>Lang &amp; breit</title><meta name="description" content="Gr&uuml;n"><link rel="shortcut icon" href="/i.png">');
+  assert.deepEqual(head, { title: "Lang & breit", description: "Grün", icons: ["/i.png"] });
 });
 
 test("Konten, Rechte und Herkunftsprüfung", async (t) => {
@@ -24,7 +24,9 @@ test("Konten, Rechte und Herkunftsprüfung", async (t) => {
   const store = openStore(config.dataDir);
   await createUser(store, "chef", "sehr-geheim-123", "admin");
   await createUser(store, "gast1", "sehr-geheim-123");
-  const server = await createApp(config, store);
+  const server = await createApp(config, store, {
+    getMeta: async (url) => ({ title: "Auto", description: "Text", icon: "", finalUrl: url }),
+  });
   await new Promise((r) => server.listen(config.port, "127.0.0.1", r));
   t.after(() => { server.closeAllConnections(); server.close(); });
 
@@ -64,6 +66,13 @@ test("Konten, Rechte und Herkunftsprüfung", async (t) => {
   assert.equal((await change("falsch", "neues-passwort-1")).status, 400);
   assert.equal((await change("sehr-geheim-123", "kurz")).status, 400);
   assert.equal((await change("sehr-geheim-123", "neues-passwort-1")).status, 200);
+  const post = (path, body) => call(path, { method: "POST", cookie: chef, body });
+  assert.equal((await post("/api/admin/suggestions", { url: "www.example.org" })).status, 200);
+  const added = (await state()).suggestions.at(-1);
+  assert.deepEqual([added.title, added.description, added.domains], ["Auto", "Text", ["example.org"]]);
+  assert.equal((await post("/api/admin/banners", { text: "Wartung heute" })).status, 200);
+  assert.equal((await state()).banners[0].text, "Wartung heute");
+  assert.equal((await call("/api/admin/banners", { method: "POST", cookie: user, body: { text: "x" } })).status, 403);
   await call("/api/logout", { method: "POST", cookie: user });
   assert.equal((await state(user)).user, null);
   for (const path of ["/host.html", "/scram/scramjet.all.js", "/libcurl/index.mjs", "/baremux/worker.js", "/games/games.json"])

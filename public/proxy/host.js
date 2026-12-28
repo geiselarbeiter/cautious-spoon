@@ -9,6 +9,29 @@
   }
   const tell = (message) => window.parent.postMessage({ simada: true, ...message }, siteOrigin);
   let frame;
+  let allowed = null; // null = angemeldet, sonst die freigegebenen Domains
+
+  const permitted = (url) => {
+    if (!allowed) return true;
+    try {
+      const host = new URL(url).hostname;
+      return allowed.some((d) => host === d || host.endsWith(`.${d}`));
+    } catch {
+      return false;
+    }
+  };
+
+  // Gilt nur für das, was im Hauptfenster angesteuert wird, nicht für nachgeladene Inhalte.
+  function check(url) {
+    if (url.startsWith("about:")) return;
+    const ok = permitted(url);
+    // replace() statt src: kein zusätzlicher Verlaufseintrag, „Zurück“ führt zur letzten Seite.
+    if (!ok) frame.frame.contentWindow.location.replace("about:blank");
+    frame.frame.hidden = !ok;
+    status.hidden = ok;
+    status.textContent = ok ? "" : "Diese Seite ist ohne Konto nicht erreichbar. Geh mit „Zurück“ weiter.";
+    tell({ type: "url", url, blocked: !ok });
+  }
 
   async function start(wispPath) {
     const { ScramjetController } = $scramjetLoadController();
@@ -31,7 +54,9 @@
     await connection.setTransport("/libcurl/index.mjs", [{ websocket }]);
 
     frame = scramjet.createFrame();
-    frame.addEventListener("urlchange", (e) => tell({ type: "url", url: String(e.url) }));
+    frame.addEventListener("urlchange", (e) => check(String(e.url)));
+    // Ohne Pop-ups, damit Gäste die Prüfung nicht über ein neues Fenster verlassen.
+    if (allowed) frame.frame.sandbox = "allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock";
     document.body.append(frame.frame);
     status.hidden = true;
   }
@@ -39,13 +64,14 @@
   let queue = Promise.resolve();
   window.addEventListener("message", (event) => {
     if (event.origin !== siteOrigin || event.source !== window.parent) return;
-    const { type, url, wispPath } = event.data ?? {};
+    const { type, url, wispPath, domains } = event.data ?? {};
     queue = queue.then(async () => {
       try {
         if (type === "open") {
+          allowed = domains ?? null;
           if (!frame) await start(wispPath);
-          frame.go(url);
-          tell({ type: "url", url });
+          if (permitted(url)) frame.go(url);
+          check(url);
         } else if (frame && ["back", "forward", "reload"].includes(type)) frame[type]();
       } catch (error) {
         console.error(error);
