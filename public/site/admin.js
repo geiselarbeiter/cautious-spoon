@@ -58,10 +58,12 @@ export async function adminView(view, state, refresh) {
         field("domains", "Weitere Domains, z. B. CDN (optional)", { required: false }),
       ], "Seite freigeben")),
     panel("Spiele",
-      state.games.map((g) => row(g.title, `${g.path} · ${g.views} Aufrufe`, remove(`/api/admin/games/${g.id}`, g.title))),
+      state.games.map((g) => row(g.title, `${g.views} Aufrufe`,
+        // Einträge aus games.json werden in der Datei gepflegt, nicht hier.
+        g.id.length === 36 && remove(`/api/admin/games/${g.id}`, g.title))),
       form("/api/admin/games", [
         field("title", "Titel"),
         select("category", state.categories.map((c) => [c.id, c.name])),
-        field("path", "Ordner in data/games, z. B. mein-spiel"),
+        field("path", "https://-Adresse oder Ordner in data/games"),
       ], "Spiel eintragen")));
 }

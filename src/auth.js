@@ -13,11 +13,21 @@ export async function hashPassword(password) {
   return `${salt.toString("hex")}:${key.toString("hex")}`;
 }
 
+function checkPassword(password) {
+  if (typeof password !== "string" || password.length < 10 || password.length > 200)
+    throw new Error("Passwort: mindestens 10 Zeichen");
+}
+
+export async function changePassword(store, name, password) {
+  checkPassword(password);
+  store.db.users[name].password = await hashPassword(password);
+  store.save();
+}
+
 export async function createUser(store, name, password, role = "user") {
   name = String(name || "").trim().toLowerCase();
   if (!USERNAME.test(name)) throw new Error("Name: 3–32 Zeichen (a–z, 0–9, _ . -)");
-  if (typeof password !== "string" || password.length < 10 || password.length > 200)
-    throw new Error("Passwort: mindestens 10 Zeichen");
+  checkPassword(password);
   if (!["user", "admin"].includes(role)) throw new Error("Unbekannte Rolle");
   if (Object.hasOwn(store.db.users, name)) throw new Error("Name ist schon vergeben");
   store.db.users[name] = { password: await hashPassword(password), role, created: Date.now() };

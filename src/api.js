@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { createSession, createUser, dropSessions, sessionFromSid, verifyLogin } from "./auth.js";
+import { changePassword, createSession, createUser, dropSessions, sessionFromSid, verifyLogin } from "./auth.js";
+import { loadLibrary } from "./library.js";
 
 const DOMAIN = /^(?=.{3,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/;
 const text = (value, max, label) => {
@@ -11,11 +12,13 @@ const text = (value, max, label) => {
 function limiter(max, windowMs) {
   const hits = new Map();
   setInterval(() => hits.clear(), windowMs).unref();
-  return (key) => {
+  const check = (key) => {
     const n = (hits.get(key) ?? 0) + 1;
     hits.set(key, n);
     return n <= max;
   };
+  check.reset = (key) => hits.delete(key);
+  return check;
 }
 
 export function registerApi(app, { config, store, wispRouter }) {
@@ -28,6 +31,10 @@ export function registerApi(app, { config, store, wispRouter }) {
   const me = (req) => sessionFromSid(store, readSid(req));
   const loginLimit = limiter(10, 15 * 60 * 1000);
   const viewLimit = limiter(1, 10 * 60 * 1000);
+
+  const library = loadLibrary();
+  const allGames = () =>
+    [...library.games, ...store.db.custom].map((g) => ({ ...g, views: store.db.views[g.id] ?? 0 }));
 
   const fail = (reply, code, error) => reply.code(code).send({ error });
   const admin = {
@@ -50,8 +57,8 @@ export function registerApi(app, { config, store, wispRouter }) {
       user: user && { name: user.name, role: user.role },
       wispPath: user ? `/wisp/${user.proxyToken}/` : "/wisp/",
       suggestions: store.db.suggestions,
-      categories: store.db.categories,
-      games: store.db.games,
+      categories: library.categories,
+      games: allGames(),
     };
   });
 
@@ -60,6 +67,7 @@ export function registerApi(app, { config, store, wispRouter }) {
     const name = String(req.body?.name ?? "").trim().toLowerCase();
     if (!(await verifyLogin(store, name, req.body?.password ?? "")))
       return fail(reply, 401, "Name oder Passwort falsch");
+    loginLimit.reset(req.ip); // nur Fehlversuche in Folge sollen sperren
     const { sid, maxAge } = createSession(store, name);
     reply.header("Set-Cookie", cookie(sid, maxAge));
     return { ok: true };
@@ -73,11 +81,28 @@ export function registerApi(app, { config, store, wispRouter }) {
     return { ok: true };
   });
 
+  app.post("/api/password", async (req, reply) => {
+    const user = me(req);
+    if (!user) return fail(reply, 401, "Bitte anmelden");
+    if (!loginLimit(req.ip)) return fail(reply, 429, "Zu viele Versuche, bitte später nochmal");
+    if (!(await verifyLogin(store, user.name, req.body?.current ?? "")))
+      return fail(reply, 400, "Aktuelles Passwort ist falsch");
+    try {
+      await changePassword(store, user.name, req.body?.next);
+    } catch (error) {
+      return fail(reply, 400, error.message);
+    }
+    loginLimit.reset(req.ip);
+    dropSessions(store, (key, s) => s.user === user.name && key !== user.key); // andere Geräte abmelden
+    wispRouter.prune();
+    return { ok: true };
+  });
+
   app.post("/api/games/:id/view", async (req, reply) => {
-    const game = store.db.games.find((g) => g.id === req.params.id);
+    const game = allGames().find((g) => g.id === req.params.id);
     if (!game) return fail(reply, 404, "Unbekanntes Spiel");
     if (viewLimit(`${req.ip} ${game.id}`)) {
-      game.views++;
+      store.db.views[game.id] = ++game.views;
       store.saveSoon();
     }
     return { views: game.views };
@@ -135,18 +160,19 @@ export function registerApi(app, { config, store, wispRouter }) {
 
   app.post("/api/admin/games", admin, async (req, reply) => {
     try {
-      const path = text(req.body?.path, 200, "Ordner");
-      if (!/^[\w-]+(\/[\w.-]+)*$/.test(path) || path.includes(".."))
-        throw new Error("Ordner: z. B. mein-spiel oder mein-spiel/start.html");
+      const path = text(req.body?.path, 500, "Ordner oder Adresse");
+      let embed;
+      if (path.startsWith("https://")) embed = new URL(path).href;
+      else if (/^[\w-]+(\/[\w.-]+)*$/.test(path) && !path.includes(".."))
+        embed = `/usergames/${path.endsWith(".html") ? path : `${path}/index.html`}`;
+      else throw new Error("https://-Adresse oder Ordner, z. B. mein-spiel");
       const category = text(req.body?.category, 40, "Kategorie");
-      if (!store.db.categories.some((c) => c.id === category)) throw new Error("Unbekannte Kategorie");
-      const file = path.endsWith(".html") ? path : `${path}/index.html`;
-      store.db.games.push({
+      if (!library.categories.some((c) => c.id === category)) throw new Error("Unbekannte Kategorie");
+      store.db.custom.push({
         id: randomUUID(),
         title: text(req.body?.title, 60, "Titel"),
         category,
-        path: `/usergames/${file}`,
-        views: 0,
+        embed,
       });
       store.save();
       return { ok: true };
@@ -156,7 +182,7 @@ export function registerApi(app, { config, store, wispRouter }) {
   });
 
   app.delete("/api/admin/games/:id", admin, async (req) => {
-    store.db.games = store.db.games.filter((g) => g.id !== req.params.id);
+    store.db.custom = store.db.custom.filter((g) => g.id !== req.params.id);
     store.save();
     return { ok: true };
   });

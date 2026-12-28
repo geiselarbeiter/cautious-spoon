@@ -36,9 +36,18 @@ const siteCard = (s) =>
     h("div", { class: "thumb" }, s.title[0].toUpperCase()),
     h("div", { class: "meta" }, h("strong", {}, s.title), h("small", {}, s.description)));
 
+/** Vorschaubild, ersatzweise die Anfangsbuchstaben. */
+function thumbnail(g) {
+  const letters = g.title.slice(0, 2).toUpperCase();
+  const box = h("div", { class: "thumb" }, g.thumbnail ? null : letters);
+  if (g.thumbnail)
+    box.append(h("img", { src: g.thumbnail, alt: "", loading: "lazy", onerror: () => box.replaceChildren(letters) }));
+  return box;
+}
+
 const gameCard = (g) =>
   h("a", { class: "card", href: `#/game/${g.id}` },
-    h("div", { class: "thumb" }, g.title.slice(0, 2).toUpperCase()),
+    thumbnail(g),
     h("div", { class: "meta" }, h("strong", {}, g.title),
       h("small", {}, `${g.views.toLocaleString("de-DE")} Aufrufe`)));
 
@@ -83,7 +92,7 @@ function homeView() {
   drawSites();
   const games = state.categories.map((c) => {
     const list = state.games.filter((g) => g.category === c.id).sort(byViews);
-    return list.length && scrollRow(c.name, c.icon, list.map(gameCard), `kat-${c.id}`);
+    return list.length && scrollRow(c.name, c.id, list.map(gameCard), `kat-${c.id}`);
   });
   view.replaceChildren(
     h("div", { class: "hero" },
@@ -153,10 +162,12 @@ function proxyView(target) {
 function gameView(id) {
   const game = state.games.find((g) => g.id === id);
   if (!game) return homeView();
-  // Spiele laufen auf der Proxy-Adresse, getrennt vom Login.
+  // Eigene Spiele ("/games/…") laufen auf der Proxy-Adresse, getrennt vom Login.
+  const local = game.embed.startsWith("/");
   const frame = h("iframe", {
-    src: state.proxyOrigin + game.path, title: game.title, allow: "fullscreen; autoplay; gamepad",
-    sandbox: "allow-scripts allow-same-origin allow-pointer-lock",
+    title: game.title, allow: "fullscreen; autoplay; gamepad", referrerpolicy: "origin",
+    sandbox: "allow-scripts allow-same-origin allow-pointer-lock allow-forms allow-modals",
+    src: local ? state.proxyOrigin + game.embed : game.embed,
     onload: () => frame.focus(),
   });
   const box = h("div", { class: "viewer" },
@@ -196,13 +207,42 @@ function loginView() {
     h("p", { class: "hint" }, "Konten kann nur das Admin-Team anlegen.")));
 }
 
+function passwordForm() {
+  const message = h("p", { class: "error", role: "status" });
+  const field = (autocomplete) => h("input", { type: "password", autocomplete, required: true });
+  const current = field("current-password");
+  const next = field("new-password");
+  const repeat = field("new-password");
+  return h("form", {
+    class: "stack",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      if (next.value !== repeat.value) return (message.textContent = "Die neuen Passwörter sind verschieden.");
+      try {
+        await api("/api/password", "POST", { current: current.value, next: next.value });
+        e.target.reset();
+        message.textContent = "Passwort geändert.";
+      } catch (err) {
+        message.textContent = err.message;
+      }
+    },
+  },
+    h("h2", {}, "Passwort ändern"),
+    h("label", {}, "Aktuelles Passwort", current),
+    h("label", {}, "Neues Passwort (mind. 10 Zeichen)", next),
+    h("label", {}, "Neues Passwort wiederholen", repeat),
+    message,
+    h("button", { class: "btn primary" }, "Speichern"));
+}
+
 function settingsView() {
   const select = h("select", { onchange: () => (setting.engine = select.value) },
     Object.entries(ENGINES).map(([key, [label]]) => h("option", { value: key }, label)));
   select.value = setting.engine;
   view.replaceChildren(h("div", { class: "panel" },
     h("h1", {}, "Einstellungen"),
-    h("label", {}, "Suchmaschine im Proxy (nur mit Konto)", select)));
+    h("label", {}, "Suchmaschine im Proxy (nur mit Konto)", select),
+    ...(state.user ? [h("hr"), passwordForm()] : [])));
 }
 
 function drawChrome() {
@@ -232,7 +272,7 @@ function drawChrome() {
     } }, icon(name));
   document.getElementById("sidebar").replaceChildren(
     jump(null, "home", "Start"),
-    ...state.categories.map((c) => jump(`kat-${c.id}`, c.icon, c.name)));
+    ...state.categories.map((c) => jump(`kat-${c.id}`, c.id, c.name)));
 }
 
 function setupQuickSearch() {

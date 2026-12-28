@@ -15,6 +15,11 @@ export function openStore(dataDir) {
     db = { users: {}, sessions: {}, ...JSON.parse(readFileSync(join(ROOT, "src/seed.json"), "utf8")) };
   }
 
+  db.views ??= {};
+  db.custom ??= []; // im Admin-Bereich eingetragene Spiele
+  delete db.games; // Platzhalter der ersten Version
+  delete db.categories;
+
   let timer = null;
   function save() {
     clearTimeout(timer);

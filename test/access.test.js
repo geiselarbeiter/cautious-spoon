@@ -53,9 +53,20 @@ test("Konten, Rechte und Herkunftsprüfung", async (t) => {
   const evil = await call("/api/admin/users", { method: "POST", cookie: chef, origin: config.proxyOrigin, body: { name: "boese", password: "sehr-geheim-123" } });
   assert.equal(evil.status, 403);
   assert.equal((await call("/api/state", { host: "127.0.0.1:18431" })).status, 404);
+  const lib = await state();
+  assert.ok(lib.games.length > 50);
+  for (const g of lib.games) {
+    assert.ok(lib.categories.some((c) => c.id === g.category), g.id);
+    assert.match(g.embed, /^(https:\/\/|\/games\/)[^"<\s]+$/, g.id);
+  }
+  assert.equal(new Set(lib.games.map((g) => g.id)).size, lib.games.length);
+  const change = (current, next) => call("/api/password", { method: "POST", cookie: user, body: { current, next } });
+  assert.equal((await change("falsch", "neues-passwort-1")).status, 400);
+  assert.equal((await change("sehr-geheim-123", "kurz")).status, 400);
+  assert.equal((await change("sehr-geheim-123", "neues-passwort-1")).status, 200);
   await call("/api/logout", { method: "POST", cookie: user });
   assert.equal((await state(user)).user, null);
-  for (const path of ["/host.html", "/scram/scramjet.all.js", "/libcurl/index.mjs", "/baremux/worker.js", "/games/snake/index.html"])
+  for (const path of ["/host.html", "/scram/scramjet.all.js", "/libcurl/index.mjs", "/baremux/worker.js", "/games/games.json"])
     assert.equal((await call(path, { host: "127.0.0.1:18431" })).status, 200, path);
   assert.equal((await call("/usergames/..%2fdb.json", { host: "127.0.0.1:18431" })).status >= 400, true);
 });

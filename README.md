@@ -26,9 +26,6 @@ sudo ./deploy/setup.sh neu.simada.click p.simada.click DEINNAME
 ```
 
 Das Skript zeigt am Ende das Passwort für dein Admin-Konto an (nur einmal).
-Weiteres Admin-Konto per Konsole: `sudo docker compose stop app`, dann
-`sudo docker compose run --rm --no-deps app node src/admin-cli.js NAME`, dann `sudo docker compose up -d`.
-
 Aktualisieren: `git pull && sudo docker compose up -d --build`
 
 ## Umzug auf simada.click
@@ -36,12 +33,23 @@ Aktualisieren: `git pull && sudo docker compose up -d --build`
 Wenn alles passt: A-Eintrag von `simada.click` auf den VPS zeigen lassen, dann
 `SITE_HOST=simada.click` in `.env` setzen und `sudo docker compose up -d`.
 
-## Alte Spiele übernehmen
+## Spiele
 
-1. Jeden Spielordner (mit `index.html`) nach `data/games/<ordner>/` kopieren.
-2. Als Admin anmelden → Admin → Spiele → Titel, Kategorie, Ordner eintragen.
+Alle Kategorien und Spiele stehen in `games/games.json`. `"deactivated": true` blendet ein Spiel aus.
 
-Kategorien stehen in `data/db.json` (vor dem ersten Start: `src/seed.json`).
+Eigene HTML-Spiele: Datei nach `games/originals/` legen und in `games.json` bei `embed`
+`"/games/originals/name.html"` eintragen. Danach auf dem VPS
+`git pull && sudo docker compose up -d --build`.
+
+## Passwort
+
+Ändern: auf der Seite unter Einstellungen. Vergessen (setzt es neu und hebt auch eine Login-Sperre auf):
+
+```bash
+sudo docker compose stop app
+sudo docker compose run --rm --no-deps app node src/admin-cli.js NAME
+sudo docker compose up -d
+```
 
 ## Zugriffsregeln
 
