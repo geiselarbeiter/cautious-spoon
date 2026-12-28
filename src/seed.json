@@ -1,0 +1,147 @@
+{
+  "suggestions": [
+    {
+      "id": "wikipedia",
+      "title": "Wikipedia",
+      "description": "Freie Enzyklopädie",
+      "url": "https://de.wikipedia.org/",
+      "domains": [
+        "wikipedia.org",
+        "wikimedia.org"
+      ]
+    },
+    {
+      "id": "wiktionary",
+      "title": "Wiktionary",
+      "description": "Wörterbuch",
+      "url": "https://de.wiktionary.org/",
+      "domains": [
+        "wiktionary.org",
+        "wikimedia.org"
+      ]
+    },
+    {
+      "id": "osm",
+      "title": "OpenStreetMap",
+      "description": "Weltkarte",
+      "url": "https://www.openstreetmap.org/",
+      "domains": [
+        "openstreetmap.org",
+        "osm.org"
+      ]
+    },
+    {
+      "id": "mdn",
+      "title": "MDN",
+      "description": "Web-Doku zum Programmieren",
+      "url": "https://developer.mozilla.org/de/",
+      "domains": [
+        "developer.mozilla.org",
+        "mozilla.net",
+        "mdn.dev"
+      ]
+    },
+    {
+      "id": "duden",
+      "title": "Duden",
+      "description": "Rechtschreibung",
+      "url": "https://www.duden.de/",
+      "domains": [
+        "duden.de"
+      ]
+    },
+    {
+      "id": "leo",
+      "title": "LEO",
+      "description": "Übersetzen",
+      "url": "https://dict.leo.org/",
+      "domains": [
+        "leo.org"
+      ]
+    },
+    {
+      "id": "geogebra",
+      "title": "GeoGebra",
+      "description": "Mathe-Werkzeuge",
+      "url": "https://www.geogebra.org/",
+      "domains": [
+        "geogebra.org"
+      ]
+    },
+    {
+      "id": "tagesschau",
+      "title": "tagesschau",
+      "description": "Nachrichten",
+      "url": "https://www.tagesschau.de/",
+      "domains": [
+        "tagesschau.de"
+      ]
+    }
+  ],
+  "categories": [
+    {
+      "id": "arcade",
+      "name": "Arcade",
+      "icon": "arcade"
+    },
+    {
+      "id": "puzzle",
+      "name": "Puzzle",
+      "icon": "puzzle"
+    },
+    {
+      "id": "geschick",
+      "name": "Geschick",
+      "icon": "bolt"
+    },
+    {
+      "id": "denken",
+      "name": "Denken",
+      "icon": "brain"
+    }
+  ],
+  "games": [
+    {
+      "id": "snake",
+      "title": "Snake",
+      "category": "arcade",
+      "path": "/games/snake/",
+      "views": 0
+    },
+    {
+      "id": "breakout",
+      "title": "Breakout",
+      "category": "arcade",
+      "path": "/games/breakout/",
+      "views": 0
+    },
+    {
+      "id": "2048",
+      "title": "2048",
+      "category": "puzzle",
+      "path": "/games/2048/",
+      "views": 0
+    },
+    {
+      "id": "memory",
+      "title": "Memory",
+      "category": "denken",
+      "path": "/games/memory/",
+      "views": 0
+    },
+    {
+      "id": "reaktion",
+      "title": "Reaktionstest",
+      "category": "geschick",
+      "path": "/games/reaktion/",
+      "views": 0
+    },
+    {
+      "id": "tictactoe",
+      "title": "Tic-Tac-Toe",
+      "category": "denken",
+      "path": "/games/tictactoe/",
+      "views": 0
+    }
+  ]
+}

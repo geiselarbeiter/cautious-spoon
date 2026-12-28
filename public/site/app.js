@@ -1,0 +1,284 @@
+import { api, h, icon } from "./ui.js";
+import { adminView } from "./admin.js";
+
+const view = document.getElementById("view");
+let state;
+let cleanup = () => {};
+
+const ENGINES = {
+  duckduckgo: ["DuckDuckGo", "https://duckduckgo.com/?q="],
+  startpage: ["Startpage", "https://www.startpage.com/sp/search?query="],
+  brave: ["Brave", "https://search.brave.com/search?q="],
+};
+const setting = {
+  get engine() {
+    try { return ENGINES[localStorage.engine] ? localStorage.engine : "duckduckgo"; } catch { return "duckduckgo"; }
+  },
+  set engine(value) {
+    try { localStorage.engine = value; } catch {}
+  },
+};
+
+const matches = (query, ...fields) => fields.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+const proxyLink = (url) => `#/proxy/${encodeURIComponent(url)}`;
+const byViews = (a, b) => b.views - a.views || a.title.localeCompare(b.title, "de");
+
+/** Eingabe zu Adresse: URL, Domain oder Suchbegriff. */
+function toUrl(input) {
+  const value = input.trim();
+  if (/^https?:\/\//i.test(value)) return value;
+  if (/^[^\s/]+\.[a-z]{2,}(\/\S*)?$/i.test(value)) return `https://${value}`;
+  return ENGINES[setting.engine][1] + encodeURIComponent(value);
+}
+
+const siteCard = (s) =>
+  h("a", { class: "card", href: proxyLink(s.url) },
+    h("div", { class: "thumb" }, s.title[0].toUpperCase()),
+    h("div", { class: "meta" }, h("strong", {}, s.title), h("small", {}, s.description)));
+
+const gameCard = (g) =>
+  h("a", { class: "card", href: `#/game/${g.id}` },
+    h("div", { class: "thumb" }, g.title.slice(0, 2).toUpperCase()),
+    h("div", { class: "meta" }, h("strong", {}, g.title),
+      h("small", {}, `${g.views.toLocaleString("de-DE")} Aufrufe`)));
+
+function scrollRow(title, iconName, cards, id, extra = "") {
+  const row = h("div", { class: `row ${extra}` }, cards);
+  const step = (dir) => row.scrollBy({ left: dir * row.clientWidth * 0.8, behavior: "smooth" });
+  return h("section", { id },
+    h("div", { class: "row-head" },
+      h("h2", {}, iconName && icon(iconName), title),
+      h("div", {},
+        h("button", { class: "btn", "aria-label": "Zurück scrollen", onclick: () => step(-1) }, icon("left")),
+        h("button", { class: "btn", "aria-label": "Weiter scrollen", onclick: () => step(1) }, icon("right")))),
+    row);
+}
+
+function homeView() {
+  const full = Boolean(state.user);
+  const sites = h("div");
+  const input = h("input", {
+    type: "text", autocomplete: "off", "aria-label": "Proxy-Suche",
+    placeholder: full ? "Adresse oder Suchbegriff eingeben …" : "Freigegebene Seiten durchsuchen …",
+  });
+  const filtered = () => state.suggestions.filter((s) => matches(input.value, s.title, s.description, s.url));
+  const drawSites = () => {
+    const list = full ? state.suggestions : filtered();
+    sites.replaceChildren(list.length
+      ? scrollRow("Vorgeschlagene Seiten", "shield", list.map(siteCard), "seiten", "sites")
+      : h("p", { class: "empty" }, "Keine freigegebene Seite gefunden."));
+  };
+  input.addEventListener("input", () => full || drawSites());
+
+  const form = h("form", {
+    class: "search", role: "search",
+    onsubmit: (e) => {
+      e.preventDefault();
+      if (!input.value.trim()) return;
+      const url = full ? toUrl(input.value) : filtered()[0]?.url;
+      if (url) location.hash = proxyLink(url);
+    },
+  }, icon("search"), input, h("button", { class: "btn primary" }, "Öffnen"));
+
+  drawSites();
+  const games = state.categories.map((c) => {
+    const list = state.games.filter((g) => g.category === c.id).sort(byViews);
+    return list.length && scrollRow(c.name, c.icon, list.map(gameCard), `kat-${c.id}`);
+  });
+  view.replaceChildren(
+    h("div", { class: "hero" },
+      h("h1", {}, "Surfen & spielen mit ", h("b", {}, "simada")),
+      form,
+      h("p", { class: "hint" }, full
+        ? "Du bist angemeldet: Du kannst jede Seite öffnen."
+        : "Ohne Konto sind nur geprüfte Seiten verfügbar. Konten vergibt das Admin-Team.")),
+    sites,
+    ...games.filter(Boolean));
+}
+
+function toolButton(name, label, onclick) {
+  return h("button", { class: "btn", title: label, "aria-label": label, onclick }, icon(name));
+}
+
+function proxyView(target) {
+  const guestAllowed = (url) => {
+    try {
+      const host = new URL(url).hostname;
+      return state.suggestions.some((s) => s.domains.some((d) => host === d || host.endsWith(`.${d}`)));
+    } catch { return false; }
+  };
+  if (!/^https?:\/\//i.test(target) || (!state.user && !guestAllowed(target))) {
+    view.replaceChildren(h("div", { class: "panel" },
+      h("h1", {}, "Nicht freigegeben"),
+      h("p", {}, "Diese Seite ist nur mit Konto erreichbar."),
+      h("a", { class: "btn primary", href: "#/login" }, "Anmelden")));
+    return;
+  }
+
+  const frame = h("iframe", { src: `${state.proxyOrigin}/host.html`, title: "Proxy", allow: "fullscreen" });
+  const send = (message) => frame.contentWindow?.postMessage(message, state.proxyOrigin);
+  const address = h("input", { value: target, readonly: !state.user, "aria-label": "Adresse", spellcheck: "false" });
+  const notice = h("div", { class: "notice", hidden: true },
+    "Diese Adresse ist nicht freigegeben und bleibt ohne Konto blockiert.");
+  const box = h("div", { class: "viewer" },
+    h("div", { class: "toolbar" },
+      toolButton("left", "Zurück", () => send({ type: "back" })),
+      toolButton("right", "Vorwärts", () => send({ type: "forward" })),
+      toolButton("reload", "Neu laden", () => send({ type: "reload" })),
+      toolButton("home", "Startseite", () => (location.hash = "#/")),
+      h("form", {
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (state.user) send({ type: "open", url: toUrl(address.value), wispPath: state.wispPath });
+        },
+      }, address),
+      toolButton("full", "Vollbild", () => box.requestFullscreen()),
+      toolButton("close", "Schließen", () => (location.hash = "#/"))),
+    notice, frame);
+
+  const onMessage = (event) => {
+    if (event.origin !== state.proxyOrigin || event.source !== frame.contentWindow) return;
+    const { type, url } = event.data ?? {};
+    if (type === "ready") send({ type: "open", url: target, wispPath: state.wispPath });
+    if (type === "url" && typeof url === "string") {
+      if (document.activeElement !== address) address.value = url;
+      notice.hidden = Boolean(state.user) || guestAllowed(url);
+    }
+  };
+  window.addEventListener("message", onMessage);
+  cleanup = () => window.removeEventListener("message", onMessage);
+  view.replaceChildren(box);
+}
+
+function gameView(id) {
+  const game = state.games.find((g) => g.id === id);
+  if (!game) return homeView();
+  // Spiele laufen auf der Proxy-Adresse, getrennt vom Login.
+  const frame = h("iframe", {
+    src: state.proxyOrigin + game.path, title: game.title, allow: "fullscreen; autoplay; gamepad",
+    sandbox: "allow-scripts allow-same-origin allow-pointer-lock",
+    onload: () => frame.focus(),
+  });
+  const box = h("div", { class: "viewer" },
+    h("div", { class: "toolbar" },
+      toolButton("left", "Zurück", () => (location.hash = "#/")),
+      h("span", { class: "title" }, game.title),
+      toolButton("reload", "Neu starten", () => (frame.src = frame.src)),
+      toolButton("full", "Vollbild", () => box.requestFullscreen())),
+    frame);
+  view.replaceChildren(box);
+  api(`/api/games/${encodeURIComponent(id)}/view`, "POST").then((r) => (game.views = r.views)).catch(() => {});
+}
+
+function loginView() {
+  const error = h("p", { class: "error", role: "alert" });
+  const name = h("input", { name: "name", autocomplete: "username", required: true });
+  const password = h("input", { type: "password", name: "password", autocomplete: "current-password", required: true });
+  view.replaceChildren(h("div", { class: "panel" },
+    h("h1", {}, "Anmelden"),
+    h("form", {
+      class: "stack",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api("/api/login", "POST", { name: name.value, password: password.value });
+          await refresh();
+          location.hash = "#/";
+        } catch (err) {
+          error.textContent = err.message;
+        }
+      },
+    },
+      h("label", {}, "Name", name),
+      h("label", {}, "Passwort", password),
+      error,
+      h("button", { class: "btn primary" }, "Anmelden")),
+    h("p", { class: "hint" }, "Konten kann nur das Admin-Team anlegen.")));
+}
+
+function settingsView() {
+  const select = h("select", { onchange: () => (setting.engine = select.value) },
+    Object.entries(ENGINES).map(([key, [label]]) => h("option", { value: key }, label)));
+  select.value = setting.engine;
+  view.replaceChildren(h("div", { class: "panel" },
+    h("h1", {}, "Einstellungen"),
+    h("label", {}, "Suchmaschine im Proxy (nur mit Konto)", select)));
+}
+
+function drawChrome() {
+  const nav = (href, name, label) => h("a", { class: "btn", href }, icon(name), h("span", {}, label));
+  document.getElementById("topnav").replaceChildren(...[
+    state.user?.role === "admin" && nav("#/admin", "shield", "Admin"),
+    nav("#/settings", "settings", "Einstellungen"),
+    state.user
+      ? h("button", {
+          class: "btn outline",
+          onclick: async () => {
+            await api("/api/logout", "POST");
+            await refresh();
+            location.hash = "#/";
+            route();
+          },
+        }, icon("logout"), h("span", {}, "Abmelden"))
+      : h("a", { class: "btn primary", href: "#/login" }, icon("user"), h("span", {}, "Anmelden")),
+  ].filter(Boolean));
+
+  const jump = (target, name, label) =>
+    h("a", { href: "#/", "data-label": label, "aria-label": label, onclick: (e) => {
+      e.preventDefault();
+      if (location.hash && location.hash !== "#/") { history.pushState(null, "", "#/"); route(); }
+      if (target) document.getElementById(target)?.scrollIntoView();
+      else scrollTo(0, 0);
+    } }, icon(name));
+  document.getElementById("sidebar").replaceChildren(
+    jump(null, "home", "Start"),
+    ...state.categories.map((c) => jump(`kat-${c.id}`, c.icon, c.name)));
+}
+
+function setupQuickSearch() {
+  const input = document.getElementById("quick-input");
+  const results = document.getElementById("quick-results");
+  const draw = () => {
+    const q = input.value.trim();
+    const item = (href, label, kind) => h("a", { href }, label, h("small", {}, kind));
+    const list = q && [
+      ...state.games.filter((g) => matches(q, g.title)).slice(0, 6).map((g) => item(`#/game/${g.id}`, g.title, "Spiel")),
+      ...state.suggestions.filter((s) => matches(q, s.title, s.url)).slice(0, 5).map((s) => item(proxyLink(s.url), s.title, "Proxy")),
+      state.user && item(proxyLink(toUrl(q)), `„${q}“ im Proxy öffnen`, "Web"),
+    ].filter(Boolean);
+    results.hidden = !q;
+    results.replaceChildren(...(list?.length ? list : [h("a", {}, "Nichts gefunden")]));
+  };
+  const close = () => { results.hidden = true; input.value = ""; };
+  input.addEventListener("input", draw);
+  document.getElementById("quick").addEventListener("submit", (e) => {
+    e.preventDefault();
+    results.querySelector("a[href]")?.click();
+  });
+  results.addEventListener("click", close);
+  document.addEventListener("click", (e) => e.target.closest("#quick") || close());
+  document.addEventListener("keydown", (e) => e.key === "Escape" && close());
+}
+
+async function refresh() {
+  state = await api("/api/state");
+  drawChrome();
+}
+
+function route() {
+  cleanup();
+  cleanup = () => {};
+  const [, page = "", arg = ""] = location.hash.split("/");
+  scrollTo(0, 0);
+  if (page === "proxy") proxyView(decodeURIComponent(arg));
+  else if (page === "game") gameView(arg);
+  else if (page === "login") loginView();
+  else if (page === "settings") settingsView();
+  else if (page === "admin" && state.user?.role === "admin") adminView(view, state, refresh);
+  else homeView();
+}
+
+await refresh();
+setupQuickSearch();
+addEventListener("hashchange", route);
+route();

@@ -1,0 +1,3 @@
+html,body{margin:0;height:100%;background:#17181b;color:#a3a7ae;font:15px system-ui,sans-serif}
+#status{padding:24px;margin:0}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff}
