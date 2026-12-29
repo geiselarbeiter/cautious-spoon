@@ -92,11 +92,18 @@
   }
 
   async function activeWorker() {
-    const script = `${location.origin}/sw2.js`;
-    await navigator.serviceWorker.register(script, { updateViaCache: "none" });
+    const registration = await navigator.serviceWorker.register("/sw2.js", { updateViaCache: "none" });
+    // Erst auf ein anstehendes Update warten, sonst bindet sich der Tab an den alten Worker.
+    await registration.update().catch(() => {});
+    const pending = registration.installing || registration.waiting;
+    if (pending)
+      await new Promise((resolve) => {
+        const done = () => ["activated", "redundant"].includes(pending.state) && resolve();
+        pending.addEventListener("statechange", done);
+        done();
+      });
     await navigator.serviceWorker.ready;
-    // Nach einem Update übernimmt der neue Worker erst kurz danach.
-    while (navigator.serviceWorker.controller?.scriptURL !== script)
+    while (navigator.serviceWorker.controller !== registration.active)
       await new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r, { once: true }));
     return navigator.serviceWorker.controller;
   }
@@ -158,6 +165,22 @@
     document.body.append(frame.element);
     status.hidden = true;
   }
+
+  // Eine Proxy-Adresse ist am Worker vorbei beim Server gelandet (siehe lost.js).
+  window.addEventListener("message", (event) => {
+    if (event.origin !== location.origin || !frame || event.source !== frame.element.contentWindow) return;
+    if (!event.data?.simadaLost) return;
+    // Einmal neu aufbauen; klappt das nicht, keine Endlosschleife.
+    if (Date.now() - Number(sessionStorage.getItem("lost") || 0) > 30000) {
+      sessionStorage.setItem("lost", Date.now());
+      location.reload();
+      return;
+    }
+    frame.element.hidden = true;
+    status.hidden = false;
+    status.textContent = `Der Hintergrunddienst des Proxys übernimmt nicht (aktiv: ${event.data.controlled ? "ja" : "nein"}). ` +
+      "Bitte die Website-Daten dieser Seite im Browser löschen.";
+  });
 
   let queue = Promise.resolve();
   window.addEventListener("message", (event) => {

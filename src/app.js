@@ -62,6 +62,11 @@ export async function createApp(config, store, options = {}) {
   mount("/libcurl/", libcurlPath);
   mount("/games/", join(ROOT, "games"));
   mount("/usergames/", join(config.dataDir, "games"));
+  // Proxy-Adressen beantwortet der Service Worker. Kommt eine hier an, baut sich die Seite neu auf.
+  proxy.app.get("/~/sj/*", (req, reply) =>
+    reply.code(503).header("Cache-Control", "no-store").type("text/html; charset=utf-8")
+      .send('<!doctype html><meta charset="utf-8"><p>Proxy wird neu verbunden …</p><script src="/lost.js"></script>'),
+  );
   proxy.app.get("/config.json", async () => ({ siteOrigin: config.siteOrigin }));
 
   await site.app.ready();
