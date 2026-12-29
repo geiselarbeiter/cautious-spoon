@@ -132,7 +132,7 @@ function proxyView(target) {
     return;
   }
 
-  const frame = h("iframe", { src: `${state.proxyOrigin}/host.html`, title: "Proxy", allow: "fullscreen" });
+  const frame = h("iframe", { src: `${state.proxyOrigin}/host.html`, title: "Proxy", allow: "fullscreen; autoplay; gamepad; clipboard-write" });
   const send = (message) => frame.contentWindow?.postMessage(message, state.proxyOrigin);
   const open = (url) => send({
     type: "open", url, wispPath: state.wispPath,
@@ -151,6 +151,7 @@ function proxyView(target) {
           if (state.user) open(toUrl(address.value));
         },
       }, address),
+      state.user && toolButton("code", "Entwicklerkonsole", () => send({ type: "devtools" })),
       toolButton("full", "Vollbild", () => box.requestFullscreen()),
       toolButton("close", "Schließen", () => (location.hash = "#/"))),
     frame);

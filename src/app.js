@@ -1,15 +1,17 @@
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
-import { baremuxPath } from "@mercuryworkshop/bare-mux/node";
+import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
 import { ROOT } from "./config.js";
 import { registerApi } from "./api.js";
 import { createWispRouter } from "./wisp.js";
 
-const { libcurlPath } = createRequire(import.meta.url)("@mercuryworkshop/libcurl-transport");
+const require = createRequire(import.meta.url);
+const libcurlPath = dirname(require.resolve("@mercuryworkshop/libcurl-transport"));
+const erudaPath = dirname(require.resolve("eruda"));
 
 export async function createApp(config, store, options = {}) {
   const wispRouter = createWispRouter(store, options);
@@ -48,9 +50,10 @@ export async function createApp(config, store, options = {}) {
   const mount = (prefix, root) =>
     proxy.app.register(fastifyStatic, { root, prefix, decorateReply: false });
   mount("/", join(ROOT, "public/proxy"));
-  mount("/scram/", scramjetPath);
+  mount("/scramjet/", scramjetPath);
+  mount("/controller/", controllerPath);
+  mount("/eruda/", erudaPath);
   mount("/libcurl/", libcurlPath);
-  mount("/baremux/", baremuxPath);
   mount("/games/", join(ROOT, "games"));
   mount("/usergames/", join(config.dataDir, "games"));
   proxy.app.get("/config.json", async () => ({ siteOrigin: config.siteOrigin }));

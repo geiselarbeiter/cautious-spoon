@@ -22,6 +22,7 @@ const PATHS = {
   reload: "M20 11a8 8 0 10-2 6M20 4v7h-7",
   full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   close: "M6 6l12 12M18 6L6 18",
+  code: "M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14",
 };
 
 export function icon(name) {

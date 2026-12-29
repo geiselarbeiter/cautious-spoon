@@ -8,7 +8,7 @@ logging.set_level(logging.NONE);
 Object.assign(wisp.options, {
   allow_udp_streams: false,
   port_whitelist: [80, 443],
-  stream_limit_total: 200,
+  stream_limit_total: 1000, // Spieleportale öffnen sehr viele Verbindungen
 });
 
 // Familienfilter von Cloudflare: liefert für Schadsoftware- und Erwachsenenseiten 0.0.0.0.
