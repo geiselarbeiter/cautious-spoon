@@ -1,4 +1,7 @@
-importScripts("/scram/scramjet.all.js");
+importScripts("/idb.js", "/scram/scramjet.all.js");
+
+// Muss vor dem Scramjet-Worker stehen: der öffnet die Datenbank sonst selbst und leer.
+ensureScramjetDb();
 
 const { ScramjetServiceWorker } = $scramjetLoadWorker();
 const scramjet = new ScramjetServiceWorker();

@@ -33,7 +33,23 @@
     tell({ type: "url", url, blocked: !ok });
   }
 
+  // Eine schon leer angelegte Datenbank löschen und neu aufbauen.
+  async function repairDatabase() {
+    if (await ensureScramjetDb()) return;
+    const deleted = new Promise((resolve, reject) => {
+      const request = indexedDB.deleteDatabase("$scramjet");
+      request.onsuccess = resolve;
+      request.onerror = () => reject(request.error);
+      setTimeout(() => reject(new Error("Bitte alle Tabs der Seite schließen und neu öffnen.")), 15000);
+    });
+    // Ein alter Worker hält die Datenbank offen. Ein neuer (andere Adresse) löst ihn ab und gibt sie frei.
+    await navigator.serviceWorker.register(`/sw.js?fix=${Date.now()}`);
+    await deleted;
+    await ensureScramjetDb();
+  }
+
   async function start(wispPath) {
+    await repairDatabase();
     const { ScramjetController } = $scramjetLoadController();
     const scramjet = new ScramjetController({
       prefix: "/scramjet/",
