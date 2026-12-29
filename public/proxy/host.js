@@ -18,28 +18,34 @@
   // Mitschrift für den Fehlerbericht: alle Fenster, auch eingebettete.
   const log = [];
   const note = (kind, text) => {
-    log.push(`${new Date().toISOString().slice(11, 19)} ${kind} ${String(text).slice(0, 400)}`);
+    log.push(`${new Date().toISOString().slice(11, 19)} ${kind} ${String(text).slice(0, 900)}`);
     if (log.length > 300) log.shift();
   };
   const describe = (value) => {
     try {
-      if (value instanceof Error || value?.stack) return `${value.name}: ${value.message}`;
+      // Mit den ersten Zeilen des Aufrufstapels, sonst ist der Auslöser nicht zu finden.
+      if (value instanceof Error || value?.stack)
+        return `${value.name}: ${value.message} @ ${String(value.stack).split("\n").slice(0, 6).join(" | ")}`;
       return typeof value === "object" ? JSON.stringify(value) : String(value);
     } catch {
       return "(nicht darstellbar)";
     }
   };
   // Proxy-Adressen auf die echte Adresse zurückführen.
-  const readable = (text) => String(text).replace(/https?:\/\/[^\s"')]*\/~\/sj\/\w+\/\w+\/([^\s"')?]+)[^\s"')]*/g, (all, url) => {
-    try { return decodeURIComponent(url); } catch { return url; }
-  });
+  const readable = (text) =>
+    String(text).replace(
+      /https?:\/\/[^\s"')]*\/~\/sj\/\w+\/\w+\/([^\s"')?:]+)(?:\?[^\s"')]*?)?((?::\d+){0,2})(?=[\s"')|]|$)/g,
+      (all, url, position) => {
+        try { return decodeURIComponent(url) + position; } catch { return url + position; }
+      },
+    );
 
   function watch(target, url) {
     note("FENSTER", url);
     target.addEventListener("error", (e) => {
       const source = e.target?.src || e.target?.href;
       if (e.target !== target) note("FEHLER", `lädt nicht: <${e.target.localName}> ${readable(source || e.target.outerHTML)}`);
-      else note("FEHLER", `${e.message} (${readable(e.filename)}:${e.lineno})`);
+      else note("FEHLER", `${e.message} (${readable(e.filename)}:${e.lineno}) ${e.error ? readable(describe(e.error)) : ""}`);
     }, true);
     target.addEventListener("unhandledrejection", (e) => note("PROMISE", readable(describe(e.reason))));
     for (const level of ["error", "warn"]) {
@@ -49,6 +55,29 @@
         return original.apply(this, args);
       };
     }
+  }
+
+  // Scramjet entscheidet beim Setzen von src, ob es ein Modul ist. Kommt type="module" erst
+  // danach, entsteht eine zweite Adresse und das Modul läuft doppelt (CrazyGames: React bricht ab).
+  function fixModuleOrder(target) {
+    const script = target.HTMLScriptElement.prototype;
+    const element = target.Element.prototype;
+    const rewriteAgain = (el, type) => {
+      if (String(type).toLowerCase() === "module" && !el.isConnected && el.hasAttribute("src")) el.src = el.src;
+    };
+    const type = Object.getOwnPropertyDescriptor(script, "type");
+    Object.defineProperty(script, "type", {
+      ...type,
+      set(value) {
+        type.set.call(this, value);
+        rewriteAgain(this, value);
+      },
+    });
+    const { setAttribute } = element;
+    element.setAttribute = function (name, value) {
+      setAttribute.call(this, name, value);
+      if (this instanceof target.HTMLScriptElement && String(name).toLowerCase() === "type") rewriteAgain(this, value);
+    };
   }
 
   const permitted = (url) => {
@@ -146,6 +175,13 @@
         check(client.url.href);
         if (devtools) showDevtools();
       });
+    });
+    plugin.tap(frame.hooks.init.post, ({ window: target }) => {
+      try {
+        fixModuleOrder(target);
+      } catch (error) {
+        note("ERROR", `Modul-Korrektur: ${describe(error)}`);
+      }
     });
     const requests = new $scramjet.Plugin("simada-log");
     requests.tap(frame.hooks.fetch.response, ({ parsed }, { response }) => {
