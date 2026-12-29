@@ -7,11 +7,24 @@ import { join } from "node:path";
 const PROPERTIES = /imagesrcset:\[(\w+)\.HTMLLinkElement\]\}/;
 const BROKEN = /function (\w+)\((\w+),(\w+),(\w+)\)\{return \2\.split\(\/ \.\*,\/\)[\s\S]*?\(0,(\w+\.\w+)\)\([\s\S]*?\.join\(", "\)\}/;
 
+// Modul-Adressen tragen die anfragende Herkunft ($io). Feste imports schreibt das WASM mit der Herkunft
+// der importierenden Datei um, HTML und import() dagegen mit der der Seite. Dieselbe Datei auf fremder
+// Domain lief so doppelt (CrazyGames: React bricht ab). Ersatz: bei Modulen die Herkunft der Datei.
+const INITIATOR =
+  /(\w+)\?\.destination&&(\w+)\.set\((\w+)\.QP\.destination,\1\.destination\),(\w+)\.origin\.origin!==(\w+)\.prefix\.origin&&\2\.set\(\3\.QP\.initiatorOrigin,\4\.origin\.origin\);(?=let \w+="";return \2\.toString\(\)&&\(\w+="\?"\+\2\.toString\(\)\),\5\.prefix\.href\+\5\.interface\.codecEncode\((\w+)\.href\))/;
+
 export function patchedEngine(scramjetPath) {
   const source = readFileSync(join(scramjetPath, "scramjet.js"), "utf8");
   // Lieber beim Start abbrechen, als nach einem Update still ohne Korrektur zu laufen.
-  if (!BROKEN.test(source) || !PROPERTIES.test(source)) throw new Error("srcset-Korrektur passt nicht mehr zu dieser Scramjet-Version");
+  if (![BROKEN, PROPERTIES, INITIATOR].every((pattern) => pattern.test(source)))
+    throw new Error("Korrekturen passen nicht mehr zu dieser Scramjet-Version");
   return source.replace(
+    INITIATOR,
+    (all, options, params, names, meta, context, url) =>
+      `${options}?.destination&&${params}.set(${names}.QP.destination,${options}.destination),` +
+      `${meta}.origin.origin!==${context}.prefix.origin&&${params}.set(${names}.QP.initiatorOrigin,` +
+      `${options}?.isModule&&!${options}.destination?${url}.origin:${meta}.origin.origin);`,
+  ).replace(
     PROPERTIES,
     (all, self) => `${all.slice(0, -1)},srcset:[${self}.HTMLImageElement,${self}.HTMLSourceElement]}`,
   ).replace(
