@@ -117,6 +117,26 @@ function toolButton(name, label, onclick) {
   return h("button", { class: "btn", title: label, "aria-label": label, onclick }, icon(name));
 }
 
+function showReport(text) {
+  const area = h("textarea", { readonly: true, "aria-label": "Fehlerbericht", spellcheck: "false" });
+  area.value = text;
+  const copy = h("button", {
+    class: "btn primary",
+    onclick: async () => {
+      area.select();
+      try { await navigator.clipboard.writeText(text); } catch { document.execCommand("copy"); }
+      copy.textContent = "Kopiert";
+    },
+  }, "Kopieren");
+  const dialog = h("dialog", { class: "report", onclose: () => dialog.remove() },
+    h("h2", {}, "Fehlerbericht"),
+    h("p", { class: "hint" }, "Enthält die aufgerufenen Adressen. Prüf ihn, bevor du ihn weitergibst."),
+    area,
+    h("div", {}, copy, h("button", { class: "btn outline", onclick: () => dialog.close() }, "Schließen")));
+  view.append(dialog);
+  dialog.showModal();
+}
+
 function proxyView(target) {
   const guestAllowed = (url) => {
     try {
@@ -132,7 +152,7 @@ function proxyView(target) {
     return;
   }
 
-  const frame = h("iframe", { src: `${state.proxyOrigin}/host.html`, title: "Proxy", allow: "fullscreen; autoplay; gamepad; clipboard-write" });
+  const frame = h("iframe", { src: `${state.proxyOrigin}/host.html`, title: "Proxy", allow: "fullscreen; autoplay; gamepad; clipboard-write; screen-wake-lock" });
   const send = (message) => frame.contentWindow?.postMessage(message, state.proxyOrigin);
   const open = (url) => send({
     type: "open", url, wispPath: state.wispPath,
@@ -151,6 +171,7 @@ function proxyView(target) {
           if (state.user) open(toUrl(address.value));
         },
       }, address),
+      state.user && toolButton("bug", "Fehlerbericht", () => send({ type: "report" })),
       state.user && toolButton("code", "Entwicklerkonsole", () => send({ type: "devtools" })),
       toolButton("full", "Vollbild", () => box.requestFullscreen()),
       toolButton("close", "Schließen", () => (location.hash = "#/"))),
@@ -160,6 +181,7 @@ function proxyView(target) {
     if (event.origin !== state.proxyOrigin || event.source !== frame.contentWindow) return;
     const { type, url } = event.data ?? {};
     if (type === "ready") open(target);
+    if (type === "report") showReport(String(event.data.text));
     if (type === "url" && typeof url === "string") {
       if (document.activeElement !== address) address.value = url;
           }

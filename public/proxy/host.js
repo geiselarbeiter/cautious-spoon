@@ -15,6 +15,42 @@
   let devtools = false;
   let erudaSource = "";
 
+  // Mitschrift für den Fehlerbericht: alle Fenster, auch eingebettete.
+  const log = [];
+  const note = (kind, text) => {
+    log.push(`${new Date().toISOString().slice(11, 19)} ${kind} ${String(text).slice(0, 400)}`);
+    if (log.length > 300) log.shift();
+  };
+  const describe = (value) => {
+    try {
+      if (value instanceof Error || value?.stack) return `${value.name}: ${value.message}`;
+      return typeof value === "object" ? JSON.stringify(value) : String(value);
+    } catch {
+      return "(nicht darstellbar)";
+    }
+  };
+  // Proxy-Adressen auf die echte Adresse zurückführen.
+  const readable = (text) => String(text).replace(/https?:\/\/[^\s"')]*\/~\/sj\/\w+\/\w+\/([^\s"')?]+)[^\s"')]*/g, (all, url) => {
+    try { return decodeURIComponent(url); } catch { return url; }
+  });
+
+  function watch(target, url) {
+    note("FENSTER", url);
+    target.addEventListener("error", (e) => {
+      const source = e.target?.src || e.target?.href;
+      if (e.target !== target) note("FEHLER", `lädt nicht: <${e.target.localName}> ${readable(source || e.target.outerHTML)}`);
+      else note("FEHLER", `${e.message} (${readable(e.filename)}:${e.lineno})`);
+    }, true);
+    target.addEventListener("unhandledrejection", (e) => note("PROMISE", readable(describe(e.reason))));
+    for (const level of ["error", "warn"]) {
+      const original = target.console[level];
+      target.console[level] = function (...args) {
+        note(level.toUpperCase(), readable(args.map(describe).join(" ")));
+        return original.apply(this, args);
+      };
+    }
+  }
+
   const permitted = (url) => {
     if (!allowed) return true;
     try {
@@ -81,13 +117,16 @@
     await controller.wait();
 
     frame = controller.createFrame();
-    frame.element.allow = "fullscreen; autoplay; gamepad; clipboard-write";
+    frame.element.allow = "fullscreen; autoplay; gamepad; clipboard-write; screen-wake-lock";
     // Ohne Pop-ups, damit Gäste die Prüfung nicht über ein neues Fenster verlassen.
     if (allowed) frame.element.sandbox = "allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock";
 
     const { Tap } = $scramjet;
     const plugin = new $scramjet.Plugin("simada");
     plugin.tap(frame.hooks.init.pre, ({ window: target, client, isTopLevel }) => {
+      try {
+        watch(target, client.url.href);
+      } catch {}
       if (!isTopLevel) return;
       const NativeFunction = target.Function;
       page = { window: target, client, run: (code) => new NativeFunction(code) };
@@ -96,6 +135,13 @@
         if (devtools) showDevtools();
       });
     });
+    const requests = new $scramjet.Plugin("simada-log");
+    requests.tap(frame.hooks.fetch.response, ({ parsed }, { response }) => {
+      if (response.status >= 400) note(`HTTP ${response.status}`, parsed.url.href);
+    });
+    requests.tap(frame.hooks.error.request, ({ rawrequest, error }) =>
+      note("NETZ", `${readable(rawrequest.rawUrl)} – ${describe(error)}`),
+    );
     // Seiten, die ihre Adresse ohne Neuladen wechseln (pushState).
     setInterval(() => {
       try {
@@ -119,6 +165,8 @@
           if (!frame) await start(wispPath);
           if (permitted(url)) frame.go(url);
           check(url);
+        } else if (type === "report" && !allowed) {
+          tell({ type: "report", text: [navigator.userAgent, `Seite: ${lastUrl}`, ...log].join("\n") });
         } else if (type === "devtools" && frame && !allowed) {
           devtools = !devtools;
           if (devtools && !erudaSource) erudaSource = await (await fetch("/eruda/eruda.js")).text();

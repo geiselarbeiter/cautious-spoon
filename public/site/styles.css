@@ -105,6 +105,12 @@ td small{color:var(--muted);word-break:break-all}
 td:last-child{text-align:right;white-space:nowrap}
 .filter{max-width:320px;margin-bottom:10px}
 
+dialog.report{width:min(760px,94vw);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px}
+dialog.report::backdrop{background:#0009}
+dialog.report h2{margin:0}
+dialog.report textarea{width:100%;height:50vh;margin:10px 0;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;font:12px/1.5 ui-monospace,monospace;white-space:pre}
+dialog.report div{display:flex;gap:8px}
+
 @media (max-width:760px){
   header{gap:8px;padding:0 10px}
   .brand em{display:none}

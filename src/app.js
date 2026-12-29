@@ -7,6 +7,7 @@ import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
 import { ROOT } from "./config.js";
 import { registerApi } from "./api.js";
+import { patchedEngine } from "./patches.js";
 import { createWispRouter } from "./wisp.js";
 
 const require = createRequire(import.meta.url);
@@ -52,6 +53,10 @@ export async function createApp(config, store, options = {}) {
   mount("/", join(ROOT, "public/proxy"));
   // Nicht "/scramjet/": den Pfad fängt der alte Worker der ersten Version noch ab.
   mount("/engine/", scramjetPath);
+  const engine = patchedEngine(scramjetPath);
+  proxy.app.get("/engine/scramjet.js", (req, reply) =>
+    reply.type("text/javascript; charset=utf-8").header("Cache-Control", "no-cache").send(engine),
+  );
   mount("/controller/", controllerPath);
   mount("/eruda/", erudaPath);
   mount("/libcurl/", libcurlPath);
