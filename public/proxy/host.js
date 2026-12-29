@@ -73,8 +73,8 @@
       serviceworker,
       transport,
       config: {
-        scramjetPath: "/scramjet/scramjet.js",
-        wasmPath: "/scramjet/scramjet.wasm",
+        scramjetPath: "/engine/scramjet.js",
+        wasmPath: "/engine/scramjet.wasm",
         injectPath: "/controller/controller.inject.js",
       },
     });

@@ -50,7 +50,8 @@ export async function createApp(config, store, options = {}) {
   const mount = (prefix, root) =>
     proxy.app.register(fastifyStatic, { root, prefix, decorateReply: false });
   mount("/", join(ROOT, "public/proxy"));
-  mount("/scramjet/", scramjetPath);
+  // Nicht "/scramjet/": den Pfad fängt der alte Worker der ersten Version noch ab.
+  mount("/engine/", scramjetPath);
   mount("/controller/", controllerPath);
   mount("/eruda/", erudaPath);
   mount("/libcurl/", libcurlPath);

@@ -75,7 +75,7 @@ test("Konten, Rechte und Herkunftsprüfung", async (t) => {
   assert.equal((await call("/api/admin/banners", { method: "POST", cookie: user, body: { text: "x" } })).status, 403);
   await call("/api/logout", { method: "POST", cookie: user });
   assert.equal((await state(user)).user, null);
-  for (const path of ["/host.html", "/scramjet/scramjet.js", "/scramjet/scramjet.wasm", "/controller/controller.api.js", "/controller/controller.sw.js", "/libcurl/index.mjs", "/eruda/eruda.js", "/sw2.js", "/games/games.json"])
+  for (const path of ["/host.html", "/engine/scramjet.js", "/engine/scramjet.wasm", "/controller/controller.api.js", "/controller/controller.sw.js", "/libcurl/index.mjs", "/eruda/eruda.js", "/sw2.js", "/games/games.json"])
     assert.equal((await call(path, { host: "127.0.0.1:18431" })).status, 200, path);
   assert.equal((await call("/usergames/..%2fdb.json", { host: "127.0.0.1:18431" })).status >= 400, true);
 });
