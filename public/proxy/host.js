@@ -115,6 +115,11 @@
       },
     });
     await controller.wait();
+    // Übernimmt ein neuer Worker, muss sich dieser Tab bei ihm neu anmelden.
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      controller.serviceWorkerController = navigator.serviceWorker.controller;
+      controller.setupMessagePort();
+    });
 
     frame = controller.createFrame();
     frame.element.allow = "fullscreen; autoplay; gamepad; clipboard-write; screen-wake-lock";
