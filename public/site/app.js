@@ -104,7 +104,7 @@ function homeView() {
   });
   view.replaceChildren(
     h("div", { class: "hero" },
-      h("h1", {}, "Surfen & spielen mit ", h("b", {}, "simada")),
+      h("h1", {}, "simada.", h("b", {}, "click")),
       form,
       h("p", { class: "hint" }, full
         ? "Du bist angemeldet: Du kannst jede Seite öffnen."
