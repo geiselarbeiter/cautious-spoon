@@ -33,11 +33,46 @@ async function guestResolve(hostname) {
   return addresses[0];
 }
 
+// Die Warteschlange von wisp-js (0.4.1) wirft beim Schließen alles weg, was noch nicht an den Browser
+// weitergereicht ist, und lässt den Strom dann offen. Bei langsamer Leitung enden große Downloads so nie.
+class StreamQueue {
+  max_size = 128;
+  items = [];
+  closed = false;
+  wake = null;
+  get size() {
+    return this.items.length;
+  }
+  put(data) {
+    this.items.push(data);
+    this.wake?.();
+  }
+  close() {
+    this.closed = true;
+    this.wake?.();
+  }
+  async get() {
+    while (!this.items.length && !this.closed) await new Promise((resolve) => (this.wake = resolve));
+    return this.items.shift() ?? null;
+  }
+}
+
 export function createWispRouter(store, { resolve = defaultResolve, resolveGuest = guestResolve } = {}) {
   const open = new Map(); // Sitzung -> offene Verbindungen, damit Abmelden sofort wirkt
 
   function socketClass(token) {
     return class extends NodeTCPSocket {
+      constructor(hostname, port) {
+        super(hostname, port);
+        this.data_queue = new StreamQueue();
+      }
+      // Nach dem Ende der Gegenstelle gibt es keinen Socket mehr, den man bremsen oder beschreiben könnte.
+      pause() {
+        if (this.socket) super.pause();
+      }
+      async send(data) {
+        if (this.socket) await super.send(data);
+      }
       async connect() {
         // Gäste: Seiten dürfen alles nachladen (CDNs usw.), aber nur über den Schutzfilter.
         // Wohin Gäste navigieren dürfen, prüft die Proxy-Seite im Browser.
