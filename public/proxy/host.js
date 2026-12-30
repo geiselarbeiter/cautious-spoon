@@ -165,6 +165,9 @@
     const { Tap } = $scramjet;
     const plugin = new $scramjet.Plugin("simada");
     plugin.tap(frame.hooks.init.pre, ({ window: target, client, isTopLevel }) => {
+      // Scramjet benutzt diese Hilfsvariable stellenweise, ohne sie anzulegen (z. B. in
+      // `return ({location} = o)`). Strenger Code bricht dann ab (TikTok-Anmeldung).
+      if (!("$scramjet$temploc" in target)) target.$scramjet$temploc = undefined;
       try {
         watch(target, client.url.href);
       } catch {}
