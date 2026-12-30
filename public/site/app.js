@@ -108,7 +108,7 @@ function homeView() {
       form,
       h("p", { class: "hint" }, full
         ? "Du bist angemeldet: Du kannst jede Seite öffnen."
-        : "Ohne Konto sind nur geprüfte Seiten verfügbar. Konten vergibt das Admin-Team.")),
+        : "")),
     sites,
     ...games.filter(Boolean));
 }
