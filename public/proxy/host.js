@@ -40,18 +40,57 @@
       },
     );
 
+  // Code an der Fehlerstelle. Zeile und Spalte gelten für das umgeschriebene Skript, deshalb wird
+  // genau das aufgehoben, was der Browser bekommen hat (nur angemeldet, höchstens 40 Mio. Zeichen).
+  const scripts = new Map();
+  let scriptSize = 0;
+  const shown = new Set();
+  function keepScript(url, body) {
+    if (allowed || !body || !(typeof body === "string" || body.byteLength !== undefined)) return;
+    const size = body.length ?? body.byteLength;
+    scriptSize += size - (scripts.get(url)?.size ?? 0);
+    scripts.delete(url);
+    scripts.set(url, { body, size });
+    for (const [old, entry] of scripts) {
+      if (scriptSize <= 40e6) break;
+      scripts.delete(old);
+      scriptSize -= entry.size;
+    }
+  }
+  function excerpt(value) {
+    try {
+      const found = /(https?:\/\/[^\s"'()|@]+?):(\d+):(\d+)/.exec(readable(value?.stack ?? ""));
+      if (!found || shown.has(found[0]) || shown.size >= 8) return;
+      const [place, url, line, column] = found;
+      const body = scripts.get(url)?.body;
+      if (!body) return;
+      const text = typeof body === "string" ? body : new TextDecoder().decode(body);
+      const code = text.split("\n")[line - 1]?.slice(Math.max(0, column - 500), Number(column) + 200);
+      if (!code) return;
+      shown.add(place);
+      note("CODE", `${url.split("/").pop()}:${line}:${column} → ${code}`);
+    } catch {}
+  }
+
   function watch(target, url) {
     note("FENSTER", url);
     target.addEventListener("error", (e) => {
       const source = e.target?.src || e.target?.href;
       if (e.target !== target) note("FEHLER", `lädt nicht: <${e.target.localName}> ${readable(source || e.target.outerHTML)}`);
-      else note("FEHLER", `${e.message} (${readable(e.filename)}:${e.lineno}) ${e.error ? readable(describe(e.error)) : ""}`);
+      else {
+        note("FEHLER", `${e.message} (${readable(e.filename)}:${e.lineno}) ${e.error ? readable(describe(e.error)) : ""}`);
+        excerpt(e.error);
+      }
     }, true);
-    target.addEventListener("unhandledrejection", (e) => note("PROMISE", readable(describe(e.reason))));
+    target.addEventListener("unhandledrejection", (e) => {
+      note("PROMISE", readable(describe(e.reason)));
+      excerpt(e.reason);
+    });
     for (const level of ["error", "warn"]) {
       const original = target.console[level];
       target.console[level] = function (...args) {
         note(level.toUpperCase(), readable(args.map(describe).join(" ")));
+        if (level === "error") args.forEach(excerpt);
         return original.apply(this, args);
       };
     }
@@ -188,6 +227,7 @@
     });
     const requests = new $scramjet.Plugin("simada-log");
     requests.tap(frame.hooks.fetch.response, ({ parsed }, { response }) => {
+      if (/\.m?js(\?|$)/.test(parsed.url.href)) keepScript(parsed.url.href, response.body);
       if (response.status >= 400) note(`HTTP ${response.status}`, parsed.url.href);
     });
     requests.tap(frame.hooks.error.request, ({ rawrequest, error }) =>
