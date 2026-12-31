@@ -24,13 +24,24 @@ export async function changePassword(store, name, password) {
   store.save();
 }
 
-export async function createUser(store, name, password, role = "user") {
+/** Gesperrt oder abgelaufen: keine Anmeldung und keine laufende Sitzung. */
+export const isActive = (user) => !user.blocked && !(user.expires && user.expires <= Date.now());
+
+export function checkExpiry(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const time = Number(value);
+  if (!Number.isFinite(time) || time <= Date.now()) throw new Error("Das Ablaufdatum muss in der Zukunft liegen");
+  return time;
+}
+
+export async function createUser(store, name, password, role = "user", expires = null) {
   name = String(name || "").trim().toLowerCase();
   if (!USERNAME.test(name)) throw new Error("Name: 3–32 Zeichen (a–z, 0–9, _ . -)");
   checkPassword(password);
   if (!["user", "admin"].includes(role)) throw new Error("Unbekannte Rolle");
   if (Object.hasOwn(store.db.users, name)) throw new Error("Name ist schon vergeben");
-  store.db.users[name] = { password: await hashPassword(password), role, created: Date.now() };
+  const until = checkExpiry(expires);
+  store.db.users[name] = { password: await hashPassword(password), role, created: Date.now(), expires: until };
   store.save();
 }
 
@@ -60,7 +71,7 @@ function resolveSession(store, key) {
   const session = store.db.sessions[key];
   if (!session || session.expires < Date.now()) return null;
   const user = Object.hasOwn(store.db.users, session.user) && store.db.users[session.user];
-  return user ? { key, name: session.user, role: user.role, proxyToken: session.proxyToken } : null;
+  return user && isActive(user) ? { key, name: session.user, role: user.role, proxyToken: session.proxyToken } : null;
 }
 
 export const sessionFromSid = (store, sid) => (sid ? resolveSession(store, sha(sid)) : null);

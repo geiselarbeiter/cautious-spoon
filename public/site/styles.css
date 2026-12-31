@@ -112,6 +112,18 @@ td small{color:var(--muted);word-break:break-all}
 td:last-child{text-align:right;white-space:nowrap}
 .filter{max-width:320px;margin-bottom:10px}
 
+.actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.btn:disabled{opacity:.35;cursor:default;background:transparent}
+.tag{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--blue-soft);color:var(--blue);font-size:12px;white-space:nowrap}
+.tag.bad{background:#ff6b6b22;color:#ff8b8b}
+input.date{width:auto;padding:5px 10px;color-scheme:dark}
+input[type=date]{color-scheme:dark}
+label.check{display:flex;align-items:center;gap:9px}
+label.check input{width:auto}
+dialog.edit{width:min(520px,94vw);max-height:90vh;overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:20px;padding:24px}
+dialog.edit::backdrop{background:#0009}
+dialog.edit h2{margin:0 0 4px}
+dialog.edit .actions{justify-content:flex-start}
 dialog.report{width:min(760px,94vw);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px}
 dialog.report::backdrop{background:#0009}
 dialog.report h2{margin:0}

@@ -18,6 +18,7 @@ export function openStore(dataDir) {
   db.views ??= {};
   db.banners ??= [];
   db.custom ??= []; // im Admin-Bereich eingetragene Spiele
+  db.edits ??= {}; // Änderungen an Spielen aus games.json (die Datei selbst bleibt unberührt)
   delete db.games; // Platzhalter der ersten Version
   delete db.categories;
 

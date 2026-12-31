@@ -18,6 +18,9 @@ const password = [group(), group(), group(), group()].join("-");
 const store = openStore(loadConfig().dataDir);
 if (Object.hasOwn(store.db.users, name)) {
   await changePassword(store, name, password);
+  delete store.db.users[name].blocked; // Notausgang: macht das Konto wieder nutzbar
+  delete store.db.users[name].expires;
+  store.save();
   dropSessions(store, (_, s) => s.user === name);
   console.log(`Passwort für "${name}" zurückgesetzt.`);
 } else {

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { changePassword, createSession, createUser, dropSessions, sessionFromSid, verifyLogin } from "./auth.js";
+import {
+  changePassword, checkExpiry, createSession, createUser, dropSessions, isActive, sessionFromSid, verifyLogin,
+} from "./auth.js";
 import { loadLibrary } from "./library.js";
 import { fetchMeta } from "./meta.js";
 
@@ -34,8 +36,41 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
   const viewLimit = limiter(1, 10 * 60 * 1000);
 
   const library = loadLibrary();
-  const allGames = () =>
-    [...library.games, ...store.db.custom].map((g) => ({ ...g, views: store.db.views[g.id] ?? 0 }));
+  const everyGame = () => [
+    ...library.games.map((g) => ({ ...g, ...store.db.edits[g.id], own: false, edited: Boolean(store.db.edits[g.id]) })),
+    ...store.db.custom.map((g) => ({ ...g, own: true, edited: false })),
+  ].map((g) => ({ ...g, views: store.db.views[g.id] ?? 0 }));
+  const allGames = () => everyGame().filter((g) => !g.hidden).map(({ own, edited, hidden, ...game }) => game);
+
+  const checkCategory = (value) => {
+    const category = text(value, 40, "Kategorie");
+    if (!library.categories.some((c) => c.id === category)) throw new Error("Unbekannte Kategorie");
+    return category;
+  };
+  const gameAddress = (value) => {
+    const path = text(value, 500, "Ordner oder Adresse");
+    if (path.startsWith("https://")) return new URL(path).href;
+    if (!path.includes("..")) {
+      if (/^\/(user)?games\/[\w./-]+$/.test(path)) return path;
+      if (/^[\w-]+(\/[\w.-]+)*$/.test(path)) return `/usergames/${path.endsWith(".html") ? path : `${path}/index.html`}`;
+    }
+    throw new Error("https://-Adresse oder Ordner, z. B. mein-spiel");
+  };
+  const imageAddress = (value) => {
+    const path = String(value ?? "").trim();
+    if (!path) return "";
+    if (path.length > 1000 || !path.startsWith("https://")) throw new Error("Vorschaubild: https://-Adresse");
+    return new URL(path).href;
+  };
+  // Abgelaufene Konten auch ohne neue Anfrage abmelden und ihre Verbindungen trennen.
+  const dropInactive = () => {
+    dropSessions(store, (_, s) => !store.db.users[s.user] || !isActive(store.db.users[s.user]));
+    wispRouter.prune();
+  };
+  setInterval(() => {
+    const stale = Object.values(store.db.sessions).some((s) => store.db.users[s.user] && !isActive(store.db.users[s.user]));
+    if (stale) dropInactive();
+  }, 60_000).unref();
 
   const fail = (reply, code, error) => reply.code(code).send({ error });
   const admin = {
@@ -70,6 +105,10 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
     if (!(await verifyLogin(store, name, req.body?.password ?? "")))
       return fail(reply, 401, "Name oder Passwort falsch");
     loginLimit.reset(req.ip); // nur Fehlversuche in Folge sollen sperren
+    // Erst nach richtigem Passwort verraten, dass es das Konto gibt.
+    const account = store.db.users[name];
+    if (!isActive(account))
+      return fail(reply, 403, account.blocked ? "Dieses Konto ist gesperrt" : "Dieses Konto ist abgelaufen");
     const { sid, maxAge } = createSession(store, name);
     reply.header("Set-Cookie", cookie(sid, maxAge));
     return { ok: true };
@@ -111,16 +150,36 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
   });
 
   app.get("/api/admin/users", admin, async () =>
-    Object.entries(store.db.users).map(([name, u]) => ({ name, role: u.role })),
+    Object.entries(store.db.users).map(([name, u]) => ({
+      name, role: u.role, blocked: Boolean(u.blocked), expires: u.expires ?? null,
+    })),
   );
 
   app.post("/api/admin/users", admin, async (req, reply) => {
     try {
-      await createUser(store, req.body?.name, req.body?.password, req.body?.role);
+      await createUser(store, req.body?.name, req.body?.password, req.body?.role, req.body?.expires);
       return { ok: true };
     } catch (error) {
       return fail(reply, 400, error.message);
     }
+  });
+
+  // Sperren, entsperren, Ablaufdatum ändern.
+  app.post("/api/admin/users/:name", admin, async (req, reply) => {
+    const { name } = req.params;
+    if (!Object.hasOwn(store.db.users, name)) return fail(reply, 404, "Unbekanntes Konto");
+    if (name === me(req).name) return fail(reply, 400, "Das eigene Konto kann nicht gesperrt werden");
+    const user = store.db.users[name];
+    try {
+      const { blocked, expires } = req.body ?? {};
+      if (expires !== undefined) user.expires = checkExpiry(expires);
+      if (blocked !== undefined) user.blocked = blocked === true;
+    } catch (error) {
+      return fail(reply, 400, error.message);
+    }
+    store.save();
+    dropInactive();
+    return { ok: true };
   });
 
   app.delete("/api/admin/users/:name", admin, async (req, reply) => {
@@ -183,16 +242,54 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
     return { ok: true };
   });
 
+  // Reihenfolge auf der Startseite: einen Platz nach oben (-1) oder unten (1).
+  app.post("/api/admin/suggestions/:id/move", admin, async (req, reply) => {
+    const list = store.db.suggestions;
+    const from = list.findIndex((s) => s.id === req.params.id);
+    const to = from + (req.body?.direction === -1 ? -1 : 1);
+    if (from < 0 || to < 0 || to >= list.length) return fail(reply, 400, "Geht nicht weiter");
+    [list[from], list[to]] = [list[to], list[from]];
+    store.save();
+    return { ok: true };
+  });
+
+  app.get("/api/admin/games", admin, async () => everyGame());
+
+  app.post("/api/admin/games/:id", admin, async (req, reply) => {
+    const current = everyGame().find((g) => g.id === req.params.id);
+    if (!current) return fail(reply, 404, "Unbekanntes Spiel");
+    try {
+      const body = req.body ?? {};
+      // Unveränderte Werte nicht neu prüfen, so bleiben Einträge aus games.json, wie sie sind.
+      const keep = (value, old, check) => (value === undefined || value === (old ?? "") ? old : check(value));
+      const next = {
+        title: keep(body.title, current.title, (v) => text(v, 60, "Titel")),
+        category: keep(body.category, current.category, checkCategory),
+        embed: keep(body.embed, current.embed, gameAddress),
+        thumbnail: keep(body.thumbnail, current.thumbnail, imageAddress),
+        hidden: body.hidden === undefined ? Boolean(current.hidden) : body.hidden === true,
+      };
+      if (current.own) {
+        Object.assign(store.db.custom.find((g) => g.id === current.id), next);
+      } else {
+        // Nur Abweichungen speichern, damit spätere Änderungen an games.json weiter wirken.
+        const original = library.games.find((g) => g.id === current.id);
+        const changes = Object.entries(next).filter(([key, value]) =>
+          key === "hidden" ? value : (value ?? "") !== (original[key] ?? ""));
+        if (changes.length) store.db.edits[current.id] = Object.fromEntries(changes);
+        else delete store.db.edits[current.id];
+      }
+      store.save();
+      return { ok: true };
+    } catch (error) {
+      return fail(reply, 400, error.message);
+    }
+  });
+
   app.post("/api/admin/games", admin, async (req, reply) => {
     try {
-      const path = text(req.body?.path, 500, "Ordner oder Adresse");
-      let embed;
-      if (path.startsWith("https://")) embed = new URL(path).href;
-      else if (/^[\w-]+(\/[\w.-]+)*$/.test(path) && !path.includes(".."))
-        embed = `/usergames/${path.endsWith(".html") ? path : `${path}/index.html`}`;
-      else throw new Error("https://-Adresse oder Ordner, z. B. mein-spiel");
-      const category = text(req.body?.category, 40, "Kategorie");
-      if (!library.categories.some((c) => c.id === category)) throw new Error("Unbekannte Kategorie");
+      const embed = gameAddress(req.body?.path);
+      const category = checkCategory(req.body?.category);
       store.db.custom.push({
         id: randomUUID(),
         title: text(req.body?.title, 60, "Titel"),
@@ -207,7 +304,9 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
   });
 
   app.delete("/api/admin/games/:id", admin, async (req) => {
+    // Eigene Spiele werden gelöscht, bei Spielen aus games.json nur die Änderungen verworfen.
     store.db.custom = store.db.custom.filter((g) => g.id !== req.params.id);
+    delete store.db.edits[req.params.id];
     store.save();
     return { ok: true };
   });

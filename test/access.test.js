@@ -73,6 +73,42 @@ test("Konten, Rechte und Herkunftsprüfung", async (t) => {
   assert.equal((await post("/api/admin/banners", { text: "Wartung heute" })).status, 200);
   assert.equal((await state()).banners[0].text, "Wartung heute");
   assert.equal((await call("/api/admin/banners", { method: "POST", cookie: user, body: { text: "x" } })).status, 403);
+  // Sperren wirkt sofort, auch auf die laufende Sitzung.
+  assert.equal((await post("/api/admin/users/gast1", { blocked: true })).status, 200);
+  assert.equal((await state(user)).user, null);
+  const attempt = () => call("/api/login", { method: "POST", body: { name: "gast1", password: "neues-passwort-1" } });
+  assert.equal((await attempt()).status, 403);
+  assert.equal((await post("/api/admin/users/gast1", { blocked: false })).status, 200);
+  assert.equal((await attempt()).status, 200);
+  assert.equal((await post("/api/admin/users/chef", { blocked: true })).status, 400);
+  // Ablaufdatum
+  assert.equal((await post("/api/admin/users", { name: "kurzzeit", password: "8zeichen", expires: Date.now() - 1 })).status, 400);
+  assert.equal((await post("/api/admin/users", { name: "kurzzeit", password: "8zeichen", expires: Date.now() + 1500 })).status, 200);
+  const short = () => call("/api/login", { method: "POST", body: { name: "kurzzeit", password: "8zeichen" } });
+  const granted = await short();
+  assert.equal(granted.status, 200);
+  await new Promise((r) => setTimeout(r, 1700));
+  assert.equal((await state(granted.headers["set-cookie"][0].split(";")[0])).user, null);
+  assert.equal((await short()).status, 403);
+
+  // Spiel aus games.json ändern, ausblenden, zurücksetzen
+  const original = (await state()).games[0];
+  const gamePath = `/api/admin/games/${encodeURIComponent(original.id)}`;
+  assert.equal((await post(gamePath, { title: "Neuer Name" })).status, 200);
+  assert.equal((await state()).games.find((g) => g.id === original.id).title, "Neuer Name");
+  assert.equal((await post(gamePath, { embed: "javascript:alert(1)" })).status, 400);
+  assert.equal((await post(gamePath, { hidden: true })).status, 200);
+  assert.ok(!(await state()).games.some((g) => g.id === original.id));
+  assert.equal((await call(gamePath, { method: "DELETE", cookie: chef })).status, 200);
+  assert.deepEqual((await state()).games.find((g) => g.id === original.id), original);
+
+  // Reihenfolge der Vorschläge
+  const ids = async () => (await state()).suggestions.map((s) => s.id);
+  const before = await ids();
+  assert.equal((await post(`/api/admin/suggestions/${before[1]}/move`, { direction: -1 })).status, 200);
+  assert.deepEqual((await ids()).slice(0, 2), [before[1], before[0]]);
+  assert.equal((await post(`/api/admin/suggestions/${before[1]}/move`, { direction: -1 })).status, 400);
+
   await call("/api/logout", { method: "POST", cookie: user });
   assert.equal((await state(user)).user, null);
   for (const path of ["/host.html", "/engine/scramjet.js", "/engine/scramjet.wasm", "/controller/controller.api.js", "/controller/controller.sw.js", "/libcurl/index.mjs", "/eruda/eruda.js", "/sw2.js", "/games/games.json"])
