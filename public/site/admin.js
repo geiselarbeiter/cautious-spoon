@@ -112,7 +112,7 @@ export async function adminView(view, tab, getState, refresh) {
     konten: () => [
       box("Konto anlegen", form("/api/admin/users", [
         field("Name", "name", { autocomplete: "off" }),
-        field("Passwort (mind. 10 Zeichen)", "password", { type: "password", autocomplete: "new-password" }),
+        field("Passwort (mind. 8 Zeichen)", "password", { type: "password", autocomplete: "new-password" }),
         select("Rolle", "role", [["user", "Nutzer"], ["admin", "Admin"]]),
       ], "Anlegen")),
       box("Konten", table(["Name", "Rolle"], users.map((u) => [

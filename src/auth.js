@@ -14,8 +14,8 @@ export async function hashPassword(password) {
 }
 
 function checkPassword(password) {
-  if (typeof password !== "string" || password.length < 10 || password.length > 200)
-    throw new Error("Passwort: mindestens 10 Zeichen");
+  if (typeof password !== "string" || password.length < 8 || password.length > 200)
+    throw new Error("Passwort: mindestens 8 Zeichen");
 }
 
 export async function changePassword(store, name, password) {

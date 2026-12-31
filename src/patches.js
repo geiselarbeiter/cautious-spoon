@@ -22,12 +22,25 @@ const EMPTY_NAVIGATION = /return!!(\w+)\.box\.locations\.has\((\w+)\)&&\(\2\.hre
 const IMPORTMAP =
   /"string"==typeof (\w+)&&\(\1=(\(0,\w+\.\w+\)\(\1,\w+,\w+,\{isModule:!0\}\)),(\w+)\.imports\[(\w+)\]=\1\)/;
 
+// Jeder Zugriff auf .parent/.top/.location läuft durch diese Prüfung, die dafür vier Fenster-
+// Eigenschaften abfragt. Spiele (Szenengraphen) tun das tausendfach je Bild. Zahlen, Texte und
+// gewöhnliche Objekte können keines der gesuchten Dinge sein und kommen direkt zurück.
+const WRAP =
+  /return function\((\w+)\)\{(?=if\(\1===(\w+)\.location\)return \w+\.locationProxy;if\(\1===\2\.eval\)return)/;
+
 export function patchedEngine(scramjetPath) {
   const source = readFileSync(join(scramjetPath, "scramjet.js"), "utf8");
   // Lieber beim Start abbrechen, als nach einem Update still ohne Korrektur zu laufen.
-  if (![BROKEN, PROPERTIES, INITIATOR, EMPTY_NAVIGATION, IMPORTMAP].every((pattern) => pattern.test(source)))
+  if (![BROKEN, PROPERTIES, INITIATOR, EMPTY_NAVIGATION, IMPORTMAP, WRAP].every((pattern) => pattern.test(source)))
     throw new Error("Korrekturen passen nicht mehr zu dieser Scramjet-Version");
   return source
+    .replace(
+      WRAP,
+      (all, value, window) =>
+        `const plain=${window}.Object.prototype;${all}if(typeof ${value}!=="function"){` +
+        `if(${value}===null||typeof ${value}!=="object")return ${value};` +
+        `if(Object.getPrototypeOf(${value})===plain)return ${value};}`,
+    )
     .replace(IMPORTMAP, '"string"==typeof $1&&($3.imports[$4]=((v)=>$1.endsWith("/")?v.split("?")[0]+"/":v)($2))')
     .replace(EMPTY_NAVIGATION, "return!!$1.box.locations.has($2)&&(void 0===$3||($2.href=$3),!0)")
     .replace(

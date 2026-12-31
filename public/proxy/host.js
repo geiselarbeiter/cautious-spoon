@@ -21,6 +21,15 @@
     log.push(`${new Date().toISOString().slice(11, 19)} ${kind} ${String(text).slice(0, 900)}`);
     if (log.length > 300) log.shift();
   };
+  // Spiele melden teils in jedem Bild etwas. Das Aufbereiten kostet Zeit, also höchstens
+  // 30 Konsolenmeldungen je Sekunde mitschreiben.
+  let second = 0;
+  let count = 0;
+  const busy = () => {
+    const now = Math.floor(performance.now() / 1000);
+    if (now !== second) [second, count] = [now, 0];
+    return ++count > 30;
+  };
   const describe = (value) => {
     try {
       // Mit den ersten Zeilen des Aufrufstapels, sonst ist der Auslöser nicht zu finden.
@@ -90,8 +99,10 @@
     for (const level of ["error", "warn"]) {
       const original = target.console[level];
       target.console[level] = function (...args) {
-        note(level.toUpperCase(), readable(args.map(describe).join(" ")));
-        if (level === "error") args.forEach(excerpt);
+        if (!busy()) {
+          note(level.toUpperCase(), readable(args.map(describe).join(" ")));
+          if (level === "error") args.forEach(excerpt);
+        }
         return original.apply(this, args);
       };
     }

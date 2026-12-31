@@ -261,7 +261,7 @@ function passwordForm() {
   },
     h("h2", {}, "Passwort ändern"),
     h("label", {}, "Aktuelles Passwort", current),
-    h("label", {}, "Neues Passwort (mind. 10 Zeichen)", next),
+    h("label", {}, "Neues Passwort (mind. 8 Zeichen)", next),
     h("label", {}, "Neues Passwort wiederholen", repeat),
     message,
     h("button", { class: "btn primary" }, "Speichern"));
