@@ -13,6 +13,28 @@ function doubleWrapped(request) {
   }
 }
 
+// Aus einem Ordner-Eintrag einer Import-Map baut der Browser "<umgeschriebener Ordner>/<Datei>".
+// Daraus wird die normale Adresse. Module bekommen eine Weiterleitungsdatei auf genau die Adresse,
+// die auch ein fester import benutzt, damit nichts doppelt läuft.
+function fromImportMap(request) {
+  const url = new URL(request.url);
+  const match = /^(\/~\/sj\/[^/]+\/[^/]+\/)([^/]+%2F)\/(.*)$/i.exec(url.pathname);
+  if (!match) return null;
+  const [, prefix, folder, rest] = match;
+  let target;
+  try {
+    target = new URL(rest + url.search, decodeURIComponent(folder));
+  } catch {
+    return null;
+  }
+  const address = url.origin + prefix + encodeURIComponent(target.href);
+  if (request.destination !== "script") return Response.redirect(address, 307);
+  const real = JSON.stringify(`${address}?%24module=module&%24io=${encodeURIComponent(target.origin)}`);
+  return new Response(`import * as m from ${real};\nexport * from ${real};\nexport default m.default;\n`, {
+    headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
 // Nach einem Neustart (auf Handys häufig) kennt der Worker seine Tabs nicht mehr. Dann
 // bei den Seiten nachfragen und warten, statt die Anfrage zum Server durchzulassen (404).
 async function handle(event) {
@@ -27,6 +49,8 @@ async function handle(event) {
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
   }
+  const mapped = fromImportMap(event.request);
+  if (mapped) return mapped;
   const inner = doubleWrapped(event.request);
   return inner ? Response.redirect(inner, 307) : $scramjetController.route(event);
 }

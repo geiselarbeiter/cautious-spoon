@@ -17,12 +17,18 @@ const INITIATOR =
 // an, die Seite spränge nach „undefined“. Eine Zuweisung von undefined wird übergangen.
 const EMPTY_NAVIGATION = /return!!(\w+)\.box\.locations\.has\((\w+)\)&&\(\2\.href=(\w+),!0\)/;
 
+// Import-Maps mit Ordner-Einträgen ("three/addons/": "…/"): der umgeschriebene Wert endete nicht
+// mehr auf "/", der Browser verwarf ihn. Den Rest, den er anhängt, löst sw2.js auf.
+const IMPORTMAP =
+  /"string"==typeof (\w+)&&\(\1=(\(0,\w+\.\w+\)\(\1,\w+,\w+,\{isModule:!0\}\)),(\w+)\.imports\[(\w+)\]=\1\)/;
+
 export function patchedEngine(scramjetPath) {
   const source = readFileSync(join(scramjetPath, "scramjet.js"), "utf8");
   // Lieber beim Start abbrechen, als nach einem Update still ohne Korrektur zu laufen.
-  if (![BROKEN, PROPERTIES, INITIATOR, EMPTY_NAVIGATION].every((pattern) => pattern.test(source)))
+  if (![BROKEN, PROPERTIES, INITIATOR, EMPTY_NAVIGATION, IMPORTMAP].every((pattern) => pattern.test(source)))
     throw new Error("Korrekturen passen nicht mehr zu dieser Scramjet-Version");
   return source
+    .replace(IMPORTMAP, '"string"==typeof $1&&($3.imports[$4]=((v)=>$1.endsWith("/")?v.split("?")[0]+"/":v)($2))')
     .replace(EMPTY_NAVIGATION, "return!!$1.box.locations.has($2)&&(void 0===$3||($2.href=$3),!0)")
     .replace(
       INITIATOR,
