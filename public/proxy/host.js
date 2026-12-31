@@ -119,6 +119,43 @@
     };
   }
 
+  // Aus `var {location: x} = o` macht Scramjet einen Zugriff auf "$scramjet__$scramjet$temploc"
+  // statt auf location (React Router bricht ab). Der falsche Name wird auf den richtigen umgeleitet.
+  function fixRenamedLocation(target) {
+    Object.defineProperty(target.Object.prototype, "$scramjet__$scramjet$temploc", {
+      configurable: true,
+      get() {
+        return this.$scramjet__location;
+      },
+      set(value) {
+        this.$scramjet__location = value;
+      },
+    });
+  }
+
+  // Seiten suchen Elemente über Teile ihrer Adresse (script[src*="…"]). Im Dokument steht aber die
+  // umgeschriebene. Ohne Treffer wird mit der ursprünglichen verglichen, die getAttribute liefert.
+  function fixAddressSelectors(target) {
+    const pattern = /^\s*([a-z]+)\[(src|href)([*^$]?)=(["'])(.*?)\4\]\s*$/i;
+    const tests = { "*": "includes", "^": "startsWith", $: "endsWith", "": "" };
+    for (const proto of [target.Document.prototype, target.Element.prototype]) {
+      const original = proto.querySelector;
+      proto.querySelector = function (selector) {
+        const result = original.call(this, selector);
+        const found = !result && pattern.exec(selector);
+        if (!found) return result;
+        const [, tag, attribute, operator, , wanted] = found;
+        const test = tests[operator];
+        return (
+          Array.from(this.getElementsByTagName(tag)).find((element) => {
+            const value = element.getAttribute(attribute);
+            return value !== null && (test ? value[test](wanted) : value === wanted);
+          }) ?? null
+        );
+      };
+    }
+  }
+
   const permitted = (url) => {
     if (!allowed) return true;
     try {
@@ -219,10 +256,12 @@
       });
     });
     plugin.tap(frame.hooks.init.post, ({ window: target }) => {
-      try {
-        fixModuleOrder(target);
-      } catch (error) {
-        note("ERROR", `Modul-Korrektur: ${describe(error)}`);
+      for (const fix of [fixModuleOrder, fixRenamedLocation, fixAddressSelectors]) {
+        try {
+          fix(target);
+        } catch (error) {
+          note("ERROR", `Korrektur ${fix.name}: ${describe(error)}`);
+        }
       }
     });
     const requests = new $scramjet.Plugin("simada-log");

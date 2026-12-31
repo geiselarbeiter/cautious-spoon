@@ -13,13 +13,19 @@ const BROKEN = /function (\w+)\((\w+),(\w+),(\w+)\)\{return \2\.split\(\/ \.\*,\
 const INITIATOR =
   /(\w+)\?\.destination&&(\w+)\.set\((\w+)\.QP\.destination,\1\.destination\),(\w+)\.origin\.origin!==(\w+)\.prefix\.origin&&\2\.set\(\3\.QP\.initiatorOrigin,\4\.origin\.origin\);(?=let \w+="";return \2\.toString\(\)&&\(\w+="\?"\+\2\.toString\(\)\),\5\.prefix\.href\+\5\.interface\.codecEncode\((\w+)\.href\))/;
 
+// `var {location: x} = o` außerhalb von Funktionen: Scramjet hängt `location = <leere Hilfsvariable>`
+// an, die Seite spränge nach „undefined“. Eine Zuweisung von undefined wird übergangen.
+const EMPTY_NAVIGATION = /return!!(\w+)\.box\.locations\.has\((\w+)\)&&\(\2\.href=(\w+),!0\)/;
+
 export function patchedEngine(scramjetPath) {
   const source = readFileSync(join(scramjetPath, "scramjet.js"), "utf8");
   // Lieber beim Start abbrechen, als nach einem Update still ohne Korrektur zu laufen.
-  if (![BROKEN, PROPERTIES, INITIATOR].every((pattern) => pattern.test(source)))
+  if (![BROKEN, PROPERTIES, INITIATOR, EMPTY_NAVIGATION].every((pattern) => pattern.test(source)))
     throw new Error("Korrekturen passen nicht mehr zu dieser Scramjet-Version");
-  return source.replace(
-    INITIATOR,
+  return source
+    .replace(EMPTY_NAVIGATION, "return!!$1.box.locations.has($2)&&(void 0===$3||($2.href=$3),!0)")
+    .replace(
+      INITIATOR,
     (all, options, params, names, meta, context, url) =>
       `${options}?.destination&&${params}.set(${names}.QP.destination,${options}.destination),` +
       `${meta}.origin.origin!==${context}.prefix.origin&&${params}.set(${names}.QP.initiatorOrigin,` +
