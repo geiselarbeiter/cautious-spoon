@@ -124,6 +124,11 @@ dialog.edit{width:min(520px,94vw);max-height:90vh;overflow:auto;background:var(-
 dialog.edit::backdrop{background:#0009}
 dialog.edit h2{margin:0 0 4px}
 dialog.edit .actions{justify-content:flex-start}
+.grip{touch-action:none;cursor:grab;background:transparent;border:0;border-radius:8px;padding:8px 12px;color:var(--muted);font-size:20px;line-height:1;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.grip:hover{background:var(--raised);color:var(--text)}
+td:has(.grip){width:1%;padding-left:0}
+tr.dragging{background:var(--blue-soft)}
+tr.dragging .grip{cursor:grabbing;color:var(--blue)}
 dialog.report{width:min(760px,94vw);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px}
 dialog.report::backdrop{background:#0009}
 dialog.report h2{margin:0}

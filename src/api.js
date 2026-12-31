@@ -40,7 +40,8 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
     ...library.games.map((g) => ({ ...g, ...store.db.edits[g.id], own: false, edited: Boolean(store.db.edits[g.id]) })),
     ...store.db.custom.map((g) => ({ ...g, own: true, edited: false })),
   ].map((g) => ({ ...g, views: store.db.views[g.id] ?? 0 }));
-  const allGames = () => everyGame().filter((g) => !g.hidden).map(({ own, edited, hidden, ...game }) => game);
+  const allGames = () =>
+    everyGame().filter((g) => !g.hidden && !g.deleted).map(({ own, edited, hidden, deleted, ...game }) => game);
 
   const checkCategory = (value) => {
     const category = text(value, 40, "Kategorie");
@@ -242,13 +243,13 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
     return { ok: true };
   });
 
-  // Reihenfolge auf der Startseite: einen Platz nach oben (-1) oder unten (1).
-  app.post("/api/admin/suggestions/:id/move", admin, async (req, reply) => {
-    const list = store.db.suggestions;
-    const from = list.findIndex((s) => s.id === req.params.id);
-    const to = from + (req.body?.direction === -1 ? -1 : 1);
-    if (from < 0 || to < 0 || to >= list.length) return fail(reply, 400, "Geht nicht weiter");
-    [list[from], list[to]] = [list[to], list[from]];
+  // Neue Reihenfolge auf der Startseite: alle IDs in der gewünschten Folge.
+  app.post("/api/admin/suggestions/order", admin, async (req, reply) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const byId = new Map(store.db.suggestions.map((s) => [s.id, s]));
+    if (ids.length !== byId.size || new Set(ids).size !== ids.length || !ids.every((id) => byId.has(id)))
+      return fail(reply, 400, "Die Liste hat sich geändert, bitte neu laden");
+    store.db.suggestions = ids.map((id) => byId.get(id));
     store.save();
     return { ok: true };
   });
@@ -257,7 +258,7 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
 
   app.post("/api/admin/games/:id", admin, async (req, reply) => {
     const current = everyGame().find((g) => g.id === req.params.id);
-    if (!current) return fail(reply, 404, "Unbekanntes Spiel");
+    if (!current || current.deleted) return fail(reply, 404, "Unbekanntes Spiel");
     try {
       const body = req.body ?? {};
       // Unveränderte Werte nicht neu prüfen, so bleiben Einträge aus games.json, wie sie sind.
@@ -286,6 +287,12 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
     }
   });
 
+  app.post("/api/admin/games/:id/reset", admin, async (req) => {
+    delete store.db.edits[req.params.id]; // zurück zum Stand aus games.json
+    store.save();
+    return { ok: true };
+  });
+
   app.post("/api/admin/games", admin, async (req, reply) => {
     try {
       const embed = gameAddress(req.body?.path);
@@ -303,10 +310,12 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
     }
   });
 
+  // Eigene Spiele werden entfernt. Spiele aus games.json werden nur als gelöscht vermerkt,
+  // die Datei bleibt unberührt und das Spiel lässt sich wiederherstellen.
   app.delete("/api/admin/games/:id", admin, async (req) => {
-    // Eigene Spiele werden gelöscht, bei Spielen aus games.json nur die Änderungen verworfen.
-    store.db.custom = store.db.custom.filter((g) => g.id !== req.params.id);
-    delete store.db.edits[req.params.id];
+    const { id } = req.params;
+    store.db.custom = store.db.custom.filter((g) => g.id !== id);
+    if (library.games.some((g) => g.id === id)) store.db.edits[id] = { ...store.db.edits[id], deleted: true };
     store.save();
     return { ok: true };
   });

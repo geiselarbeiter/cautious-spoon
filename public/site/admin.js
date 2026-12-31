@@ -75,9 +75,9 @@ export async function adminView(view, tab, getState, refresh) {
     const visible = h("input", { type: "checkbox", name: "visible" });
     visible.checked = !game.hidden;
     const error = h("p", { class: "error", role: "alert" });
-    const send = async (method, body) => {
+    const send = async (method, body, action = "") => {
       try {
-        await api(`/api/admin/games/${encodeURIComponent(game.id)}`, method, body);
+        await api(`/api/admin/games/${encodeURIComponent(game.id)}${action}`, method, body);
         dialog.close();
         await reload();
       } catch (e) {
@@ -104,7 +104,7 @@ export async function adminView(view, tab, getState, refresh) {
           h("button", { class: "btn primary" }, "Speichern"),
           button("Abbrechen", () => dialog.close()),
           game.edited && button("Original wiederherstellen", () =>
-            confirm("Alle Änderungen an diesem Spiel verwerfen?") && send("DELETE")))));
+            confirm("Alle Änderungen an diesem Spiel verwerfen?") && send("POST", undefined, "/reset")))));
     view.append(dialog);
     dialog.showModal();
   }
@@ -122,6 +122,70 @@ export async function adminView(view, tab, getState, refresh) {
     input.value = dayValue(u.expires);
     return input;
   };
+
+  // Zeilen mit dem Griff ziehen (Maus und Finger). Die gezogene Zeile bleibt im Dokument stehen,
+  // die anderen wandern um sie herum, sonst verliert der Browser die Berührung.
+  function grip(item) {
+    const handle = h("button", {
+      type: "button", class: "grip", title: "Zum Sortieren ziehen", "aria-label": `${item.title} verschieben (ziehen oder Pfeiltasten)`,
+    }, "⠿");
+    handle.dataset.id = item.id;
+    const save = async (body) => {
+      const ids = [...body.querySelectorAll(".grip")].map((el) => el.dataset.id);
+      await act("/api/admin/suggestions/order", { ids });
+    };
+    handle.addEventListener("keydown", async (e) => {
+      const row = handle.closest("tr");
+      const other = e.key === "ArrowUp" ? row.previousElementSibling : e.key === "ArrowDown" && row.nextElementSibling;
+      if (!other) return;
+      e.preventDefault();
+      if (e.key === "ArrowUp") other.before(row);
+      else other.after(row);
+      await save(row.parentElement);
+      view.querySelector(`.grip[data-id="${item.id}"]`)?.focus();
+    });
+    handle.addEventListener("pointerdown", (start) => {
+      if (start.button) return;
+      start.preventDefault();
+      const row = handle.closest("tr");
+      let y = start.clientY;
+      let frame = 0;
+      const middle = (el) => el.getBoundingClientRect().top + el.offsetHeight / 2;
+      const place = () => {
+        while (row.previousElementSibling && y < middle(row.previousElementSibling)) row.after(row.previousElementSibling);
+        while (row.nextElementSibling && y > middle(row.nextElementSibling)) row.before(row.nextElementSibling);
+      };
+      // Am oberen und unteren Rand mitscrollen, je näher am Rand, desto schneller.
+      const scroll = () => {
+        const edge = 110;
+        const over = y < edge + 60 ? y - edge - 60 : y > innerHeight - edge ? y - innerHeight + edge : 0;
+        if (over) {
+          scrollBy({ top: over / 4, behavior: "instant" });
+          place();
+        }
+        frame = requestAnimationFrame(scroll);
+      };
+      const move = (e) => {
+        y = e.clientY;
+        place();
+      };
+      const stop = async (e) => {
+        cancelAnimationFrame(frame);
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", stop);
+        removeEventListener("pointercancel", stop);
+        row.classList.remove("dragging");
+        if (e.type === "pointerup") await save(row.parentElement);
+        else await reload();
+      };
+      row.classList.add("dragging");
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", stop);
+      addEventListener("pointercancel", stop);
+      scroll();
+    });
+    return handle;
+  }
 
   const pages = {
     "": () => [h("div", { class: "tiles" },
@@ -142,23 +206,21 @@ export async function adminView(view, tab, getState, refresh) {
           field("Weitere ansteuerbare Domains", "domains", { required: false }),
         ], "Freigeben")),
       box("Freigegebene Seiten",
-        h("p", { class: "hint" }, "Die Pfeile ändern die Reihenfolge auf der Startseite."),
-        table(["Seite", "Domains"], state.suggestions.map((s, i) => [
+        h("p", { class: "hint" }, "Zieh eine Seite am Griff ⠿ an ihren Platz. Die Reihenfolge gilt für die Startseite."),
+        table(["", "Seite", "Domains"], state.suggestions.map((s) => [
+          grip(s),
           h("div", {}, s.icon && h("img", { class: "favicon", src: s.icon, alt: "" }), s.title, h("br"), h("small", {}, s.description)),
           h("small", {}, s.domains.join(", ")),
-          h("div", { class: "actions" },
-            ...[[-1, "↑", "Nach oben", i === 0], [1, "↓", "Nach unten", i === state.suggestions.length - 1]].map(
-              ([direction, sign, label, disabled]) =>
-                button(sign, () => act(`/api/admin/suggestions/${s.id}/move`, { direction }),
-                  { disabled, title: label, "aria-label": `${s.title}: ${label}` })),
-            remove(`/api/admin/suggestions/${s.id}`, s.title)),
+          remove(`/api/admin/suggestions/${s.id}`, s.title),
         ]))),
     ],
 
     spiele: () => {
       const list = h("div");
+      const removed = games.filter((g) => g.deleted);
       const draw = () => list.replaceChildren(table(["Spiel", "Kategorie", "Aufrufe"],
         games
+          .filter((g) => !g.deleted)
           .filter((g) => `${g.title} ${category[g.category]}`.toLowerCase().includes(gameFilter.toLowerCase()))
           .sort((a, b) => b.views - a.views || a.title.localeCompare(b.title, "de"))
           .map((g) => [
@@ -168,7 +230,7 @@ export async function adminView(view, tab, getState, refresh) {
             String(g.views),
             h("div", { class: "actions" },
               button("Bearbeiten", () => editGame(g)),
-              g.own && remove(`/api/admin/games/${g.id}`, g.title)),
+              remove(`/api/admin/games/${encodeURIComponent(g.id)}`, g.title)),
           ])));
       draw();
       const filter = h("input", {
@@ -183,7 +245,10 @@ export async function adminView(view, tab, getState, refresh) {
             select("Kategorie", "category", Object.entries(category)),
             field("https://-Adresse oder Ordner in data/games", "path"),
           ], "Eintragen")),
-        box(`Alle Spiele (${games.length})`, filter, list),
+        box(`Alle Spiele (${games.length - removed.length})`, filter, list),
+        removed.length > 0 && box(`Gelöschte Spiele aus games.json (${removed.length})`,
+          table(["Spiel"], removed.map((g) => [g.title,
+            button("Wiederherstellen", () => act(`/api/admin/games/${encodeURIComponent(g.id)}/reset`))]))),
       ];
     },
 
@@ -219,5 +284,5 @@ export async function adminView(view, tab, getState, refresh) {
     h("h1", {}, "Admin"),
     h("nav", { class: "tabs" }, Object.entries(TABS).map(([key, label]) =>
       h("a", { href: `#/admin/${key}`, "aria-current": key === tab && "page" }, label))),
-    ...pages[tab]()));
+    ...pages[tab]().filter(Boolean)));
 }

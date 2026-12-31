@@ -99,15 +99,23 @@ test("Konten, Rechte und Herkunftsprüfung", async (t) => {
   assert.equal((await post(gamePath, { embed: "javascript:alert(1)" })).status, 400);
   assert.equal((await post(gamePath, { hidden: true })).status, 200);
   assert.ok(!(await state()).games.some((g) => g.id === original.id));
+  assert.equal((await post(`${gamePath}/reset`)).status, 200);
+  assert.deepEqual((await state()).games.find((g) => g.id === original.id), original);
+  // Löschen und wiederherstellen
   assert.equal((await call(gamePath, { method: "DELETE", cookie: chef })).status, 200);
+  assert.ok(!(await state()).games.some((g) => g.id === original.id));
+  assert.equal((await post(gamePath, { title: "x" })).status, 404);
+  assert.equal((await post(`${gamePath}/reset`)).status, 200);
   assert.deepEqual((await state()).games.find((g) => g.id === original.id), original);
 
   // Reihenfolge der Vorschläge
   const ids = async () => (await state()).suggestions.map((s) => s.id);
   const before = await ids();
-  assert.equal((await post(`/api/admin/suggestions/${before[1]}/move`, { direction: -1 })).status, 200);
-  assert.deepEqual((await ids()).slice(0, 2), [before[1], before[0]]);
-  assert.equal((await post(`/api/admin/suggestions/${before[1]}/move`, { direction: -1 })).status, 400);
+  const reversed = [...before].reverse();
+  assert.equal((await post("/api/admin/suggestions/order", { ids: reversed })).status, 200);
+  assert.deepEqual(await ids(), reversed);
+  assert.equal((await post("/api/admin/suggestions/order", { ids: reversed.slice(1) })).status, 400);
+  assert.equal((await post("/api/admin/suggestions/order", { ids: reversed.map(() => reversed[0]) })).status, 400);
 
   await call("/api/logout", { method: "POST", cookie: user });
   assert.equal((await state(user)).user, null);
