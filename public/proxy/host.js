@@ -41,18 +41,19 @@
     );
 
   // Code an der Fehlerstelle. Zeile und Spalte gelten für das umgeschriebene Skript, deshalb wird
-  // genau das aufgehoben, was der Browser bekommen hat (nur angemeldet, höchstens 40 Mio. Zeichen).
+  // genau das aufgehoben, was der Browser bekommen hat. Das kostet Arbeitsspeicher (Safari beendet
+  // dann den Tab), deshalb nur, solange die Entwicklerkonsole eingeschaltet ist.
   const scripts = new Map();
   let scriptSize = 0;
   const shown = new Set();
   function keepScript(url, body) {
-    if (allowed || !body || !(typeof body === "string" || body.byteLength !== undefined)) return;
+    if (!devtools || !body || !(typeof body === "string" || body.byteLength !== undefined)) return;
     const size = body.length ?? body.byteLength;
     scriptSize += size - (scripts.get(url)?.size ?? 0);
     scripts.delete(url);
     scripts.set(url, { body, size });
     for (const [old, entry] of scripts) {
-      if (scriptSize <= 40e6) break;
+      if (scriptSize <= 20e6) break;
       scripts.delete(old);
       scriptSize -= entry.size;
     }
@@ -315,6 +316,10 @@
           tell({ type: "report", text: [navigator.userAgent, `Seite: ${lastUrl}`, ...log].join("\n") });
         } else if (type === "devtools" && frame && !allowed) {
           devtools = !devtools;
+          if (!devtools) {
+            scripts.clear();
+            scriptSize = 0;
+          }
           if (devtools && !erudaSource) erudaSource = await (await fetch("/eruda/eruda.js")).text();
           showDevtools();
         } else if (frame && ["back", "forward", "reload"].includes(type)) frame[type]();
