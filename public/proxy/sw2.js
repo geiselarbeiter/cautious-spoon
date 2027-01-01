@@ -52,7 +52,14 @@ async function handle(event) {
   const mapped = fromImportMap(event.request);
   if (mapped) return mapped;
   const inner = doubleWrapped(event.request);
-  return inner ? Response.redirect(inner, 307) : $scramjetController.route(event);
+  if (inner) return Response.redirect(inner, 307);
+  // Antwortet der Tab nie (geschlossen, eingefroren), bliebe die Anfrage offen, und solange
+  // wird kein neuer Worker aktiv.
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(new Response("Zeitüberschreitung im Proxy", { status: 504 })), 120000);
+  });
+  return Promise.race([$scramjetController.route(event), timeout]).finally(() => clearTimeout(timer));
 }
 
 // Anklopfen von der Proxy-Seite (siehe host.js).

@@ -215,24 +215,40 @@
     return version ? `/sw2.js?v=${version}` : "/sw2.js";
   }
 
+  // Wartet höchstens so lange. Ein hängender Schritt darf den Start nicht für immer aufhalten.
+  const atMost = (ms, promise) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, ms))]);
+
+  let stage = "";
+  const progress = (text) => {
+    stage = text;
+    status.textContent = `Proxy wird gestartet … (${text})`;
+  };
+
   async function activeWorker() {
+    progress("Hintergrunddienst anmelden");
     const registration = await navigator.serviceWorker.register(workerUrl(), { updateViaCache: "none" });
-    // Erst auf ein anstehendes Update warten, sonst bindet sich der Tab an den alten Worker.
-    await registration.update().catch(() => {});
+    // Möglichst auf ein anstehendes Update warten, sonst bindet sich der Tab an den alten Worker.
+    await atMost(4000, registration.update().catch(() => {}));
     const pending = registration.installing || registration.waiting;
-    if (pending)
-      await new Promise((resolve) => {
+    if (pending) {
+      progress("Hintergrunddienst aktualisieren");
+      // Hängt beim alten Worker noch eine Anfrage, wird der neue nicht aktiv. Dann vorerst mit
+      // dem alten weiterarbeiten; übernimmt der neue später, meldet sich der Tab bei ihm an.
+      await atMost(5000, new Promise((resolve) => {
         const done = () => ["activated", "redundant"].includes(pending.state) && resolve();
         pending.addEventListener("statechange", done);
         done();
-      });
+      }));
+    }
+    progress("Hintergrunddienst übernehmen");
     await navigator.serviceWorker.ready;
-    while (navigator.serviceWorker.controller !== registration.active)
-      await new Promise((r) => {
-        navigator.serviceWorker.addEventListener("controllerchange", r, { once: true });
-        // Nach hartem Neuladen steuert der Dienst die Seite nicht, bis er darum gebeten wird.
-        registration.active?.postMessage({ simada: "claim" });
-      });
+    if (!navigator.serviceWorker.controller) {
+      // Nach hartem Neuladen steuert der Dienst die Seite nicht, bis er darum gebeten wird.
+      const changed = new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r, { once: true }));
+      registration.active?.postMessage({ simada: "claim" });
+      await atMost(4000, changed);
+    }
+    if (!navigator.serviceWorker.controller) throw new Error("Der Hintergrunddienst übernimmt nicht");
     return navigator.serviceWorker.controller;
   }
 
@@ -303,8 +319,8 @@
     },
   };
 
-  function giveUp() {
-    frame.element.hidden = true;
+  function giveUp(reason = "Der Proxy ließ sich nicht automatisch reparieren.") {
+    if (frame) frame.element.hidden = true;
     status.hidden = false;
     const button = document.createElement("button");
     button.textContent = "Proxy zurücksetzen";
@@ -314,10 +330,32 @@
       location.reload();
     };
     status.replaceChildren(
-      "Der Proxy ließ sich nicht automatisch reparieren. Beim Zurücksetzen gehen Anmeldungen " +
-        "und Spielstände im Proxy verloren. ",
+      `${reason} Beim Zurücksetzen gehen Anmeldungen und Spielstände im Proxy verloren. `,
       button,
     );
+  }
+
+  // Startet den Proxy. Bleibt das hängen oder schlägt fehl: 1. neu laden, 2. Dienst ersetzen, 3. nachfragen.
+  async function startSafely(wispPath) {
+    let timer;
+    try {
+      await Promise.race([
+        start(wispPath),
+        new Promise((_, reject) => (timer = setTimeout(reject, 20000, new Error("Zeitüberschreitung")))),
+      ]);
+      return true;
+    } catch (error) {
+      note("ERROR", `Start (${stage}): ${describe(error)}`);
+      const step = repair.next();
+      if (step === 1) location.reload();
+      else if (step === 2) {
+        await atMost(3000, dropWorker().catch(() => {}));
+        location.reload();
+      } else giveUp(`Der Proxy startet nicht (${stage}: ${error.message}).`);
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // Eine Proxy-Adresse ist am Dienst vorbei beim Server gelandet. Stufenweise reparieren:
@@ -343,6 +381,7 @@
 
   async function start(wispPath) {
     const serviceworker = await activeWorker();
+    progress("Verbindung laden");
     const { default: LibcurlClient } = await import("/libcurl/index.mjs");
     const transport = new LibcurlClient({ wisp: location.origin.replace(/^http/, "ws") + wispPath });
     const controller = new $scramjetController.Controller({
@@ -354,6 +393,7 @@
         injectPath: "/controller/controller.inject.js",
       },
     });
+    progress("Verbindung zum Hintergrunddienst");
     await controller.wait();
     // Übernimmt ein neuer Worker, muss sich dieser Tab bei ihm neu anmelden.
     navigator.serviceWorker.addEventListener("controllerchange", () => {
@@ -432,7 +472,7 @@
       try {
         if (type === "open") {
           allowed = domains ?? null;
-          if (!frame) await start(wispPath);
+          if (!frame && !(await startSafely(wispPath))) return;
           await ping();
           if (permitted(url)) frame.go(url);
           check(url);
