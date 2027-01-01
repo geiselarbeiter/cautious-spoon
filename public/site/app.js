@@ -10,14 +10,43 @@ const ENGINES = {
   startpage: ["Startpage", "https://www.startpage.com/sp/search?query="],
   brave: ["Brave", "https://search.brave.com/search?q="],
 };
-const setting = {
-  get engine() {
-    try { return ENGINES[localStorage.engine] ? localStorage.engine : "duckduckgo"; } catch { return "duckduckgo"; }
+const ACCENTS = {
+  blau: ["Blau", "#4c8dff"], tuerkis: ["Türkis", "#35c4c9"], gruen: ["Grün", "#4cc47c"],
+  violett: ["Violett", "#a085ff"], orange: ["Orange", "#ff9d4d"],
+};
+const SIZES = { klein: "Klein", normal: "Normal", gross: "Groß" };
+
+// Einstellungen gelten je Gerät. Manche Browser sperren den Speicher, dann bleibt der Standard.
+const pref = {
+  get(name, options, fallback) {
+    try { return Object.hasOwn(options, localStorage[name]) ? localStorage[name] : fallback; } catch { return fallback; }
   },
-  set engine(value) {
-    try { localStorage.engine = value; } catch {}
+  set(name, value) {
+    try { localStorage[name] = value; } catch {}
   },
 };
+const setting = {
+  get engine() { return pref.get("engine", ENGINES, "duckduckgo"); },
+  get accent() { return pref.get("accent", ACCENTS, "blau"); },
+  get cards() { return pref.get("cards", SIZES, "normal"); },
+  get history() { return pref.get("history", { on: 1, off: 1 }, "on") === "on"; },
+};
+
+function applyLook() {
+  const root = document.documentElement;
+  const color = ACCENTS[setting.accent][1];
+  root.style.setProperty("--blue", color);
+  root.style.setProperty("--blue-soft", `${color}1f`);
+  root.dataset.cards = setting.cards;
+}
+applyLook();
+
+function recentIds() {
+  try {
+    const ids = JSON.parse(localStorage.recent ?? "[]");
+    return Array.isArray(ids) ? ids : [];
+  } catch { return []; }
+}
 
 const matches = (query, ...fields) => fields.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 const proxyLink = (url) => `#/proxy/${encodeURIComponent(url)}`;
@@ -71,6 +100,12 @@ function scrollRow(title, iconName, cards, id, extra = "") {
     row);
 }
 
+function recentRow() {
+  if (!setting.history) return null;
+  const list = recentIds().map((id) => state.games.find((g) => g.id === id)).filter(Boolean);
+  return list.length ? scrollRow("Zuletzt gespielt", "reload", list.map(gameCard), "zuletzt") : null;
+}
+
 function homeView() {
   const full = Boolean(state.user);
   const sites = h("div");
@@ -110,7 +145,7 @@ function homeView() {
         ? "Du bist angemeldet: Du kannst jede Seite öffnen."
         : "")),
     sites,
-    ...games.filter(Boolean));
+    ...[recentRow(), ...games].filter(Boolean));
 }
 
 function toolButton(name, label, onclick) {
@@ -177,14 +212,16 @@ function proxyView(target) {
       toolButton("close", "Schließen", () => (location.hash = "#/"))),
     frame);
 
+  let current = target;
   const onMessage = (event) => {
     if (event.origin !== state.proxyOrigin || event.source !== frame.contentWindow) return;
-    const { type, url } = event.data ?? {};
-    if (type === "ready") open(target);
+    const { type, url, blocked } = event.data ?? {};
+    if (type === "ready") open(current);
     if (type === "report") showReport(String(event.data.text));
     if (type === "url" && typeof url === "string") {
+      if (!blocked) current = url;
       if (document.activeElement !== address) address.value = url;
-          }
+    }
   };
   window.addEventListener("message", onMessage);
   cleanup = () => window.removeEventListener("message", onMessage);
@@ -210,6 +247,7 @@ function gameView(id) {
       toolButton("full", "Vollbild", () => box.requestFullscreen())),
     frame);
   view.replaceChildren(box);
+  if (setting.history) pref.set("recent", JSON.stringify([id, ...recentIds().filter((x) => x !== id)].slice(0, 12)));
   api(`/api/games/${encodeURIComponent(id)}/view`, "POST").then((r) => (game.views = r.views)).catch(() => {});
 }
 
@@ -267,14 +305,136 @@ function passwordForm() {
     h("button", { class: "btn primary" }, "Speichern"));
 }
 
+/** Löscht die Daten auf der Proxy-Adresse über ein unsichtbares Fenster dorthin. */
+function resetProxy() {
+  return new Promise((resolve, reject) => {
+    const frame = h("iframe", { src: `${state.proxyOrigin}/host.html`, hidden: true, title: "Proxy zurücksetzen" });
+    const done = (error) => {
+      clearTimeout(timer);
+      removeEventListener("message", onMessage);
+      frame.remove();
+      error ? reject(error) : resolve();
+    };
+    const onMessage = (event) => {
+      if (event.origin !== state.proxyOrigin || event.source !== frame.contentWindow) return;
+      if (event.data?.type === "ready") frame.contentWindow.postMessage({ type: "reset" }, state.proxyOrigin);
+      if (event.data?.type === "reset-done") done();
+    };
+    const timer = setTimeout(done, 20000, new Error("Der Proxy antwortet nicht."));
+    addEventListener("message", onMessage);
+    document.body.append(frame);
+  });
+}
+
+/** Auswahl aus wenigen Möglichkeiten als Reihe von Knöpfen. */
+function choices(label, options, selected, onpick, extra = "") {
+  const group = h("div", { class: `choices ${extra}`, role: "group", "aria-label": label });
+  const draw = (value) =>
+    group.replaceChildren(...options.map(([key, text, color]) => {
+      // Per Skript gesetzt: style-Attribute verbietet die Content-Security-Policy.
+      const dot = color && h("i");
+      if (dot) dot.style.background = color;
+      return h("button", {
+        type: "button", class: "btn outline", "aria-pressed": String(key === value),
+        onclick: () => {
+          onpick(key);
+          draw(key);
+        },
+      }, dot, text);
+    }));
+  draw(selected);
+  return h("div", { class: "setting" }, h("span", {}, label), group);
+}
+
 function settingsView() {
-  const select = h("select", { onchange: () => (setting.engine = select.value) },
+  const card = (title, ...content) => h("div", { class: "panel" }, h("h2", {}, title), ...content);
+  const status = () => h("p", { class: "hint", role: "status" });
+  const look = (name) => (value) => {
+    pref.set(name, value);
+    applyLook();
+  };
+
+  const select = h("select", { onchange: () => pref.set("engine", select.value) },
     Object.entries(ENGINES).map(([key, [label]]) => h("option", { value: key }, label)));
   select.value = setting.engine;
-  view.replaceChildren(h("div", { class: "panel" },
+
+  const history = h("input", {
+    type: "checkbox", checked: setting.history,
+    onchange: () => pref.set("history", history.checked ? "on" : "off"),
+  });
+  const startNote = status();
+  const proxyNote = status();
+  const reset = h("button", {
+    class: "btn outline",
+    onclick: async () => {
+      if (!confirm("Proxy zurücksetzen? Anmeldungen auf Webseiten und Spielstände im Proxy gehen verloren.")) return;
+      reset.disabled = true;
+      proxyNote.textContent = "Wird zurückgesetzt …";
+      try {
+        await resetProxy();
+        proxyNote.textContent = "Der Proxy wurde zurückgesetzt.";
+      } catch (error) {
+        proxyNote.textContent = error.message;
+      }
+      reset.disabled = false;
+    },
+  }, "Proxy zurücksetzen");
+
+  const { user } = state;
+  const account = user
+    ? card("Konto",
+        h("dl", {},
+          h("dt", {}, "Name"), h("dd", {}, user.name),
+          h("dt", {}, "Rolle"), h("dd", {}, user.role === "admin" ? "Admin" : "Mitglied"),
+          h("dt", {}, "Gültig bis"), h("dd", {}, user.expires
+            ? new Date(user.expires).toLocaleDateString("de-DE")
+            : "unbegrenzt")),
+        h("button", {
+          class: "btn outline",
+          onclick: async () => {
+            if (!confirm("Auf allen Geräten abmelden, auch auf diesem?")) return;
+            await api("/api/logout", "POST", { all: true });
+            await refresh();
+            location.hash = "#/";
+          },
+        }, "Auf allen Geräten abmelden"),
+        h("hr"),
+        passwordForm())
+    : card("Konto",
+        h("p", { class: "hint" }, "Du bist nicht angemeldet."),
+        h("a", { class: "btn primary", href: "#/login" }, "Anmelden"));
+
+  view.replaceChildren(h("div", { class: "settings" },
     h("h1", {}, "Einstellungen"),
-    h("label", {}, "Suchmaschine im Proxy (nur mit Konto)", select),
-    ...(state.user ? [h("hr"), passwordForm()] : [])));
+    card("Darstellung",
+      choices("Akzentfarbe", Object.entries(ACCENTS).map(([key, [text, color]]) => [key, text, color]),
+        setting.accent, look("accent")),
+      choices("Größe der Spielekacheln", Object.entries(SIZES), setting.cards, look("cards"))),
+    card("Startseite",
+      h("label", { class: "check" }, history, "Zuletzt gespielte Spiele anzeigen"),
+      h("div", { class: "buttons" },
+        h("button", {
+          class: "btn outline",
+          onclick: () => {
+            pref.set("recent", "[]");
+            startNote.textContent = "Spielverlauf gelöscht.";
+          },
+        }, "Spielverlauf löschen"),
+        h("button", {
+          class: "btn outline",
+          onclick: () => {
+            pref.set("banners", "[]");
+            drawBanners();
+            startNote.textContent = "Alle Hinweise werden wieder angezeigt.";
+          },
+        }, "Geschlossene Hinweise zeigen")),
+      startNote),
+    card("Proxy",
+      h("label", {}, "Suchmaschine (nur mit Konto)", select),
+      h("p", { class: "hint" }, "Wenn Seiten im Proxy dauerhaft nicht laden, hilft Zurücksetzen."),
+      reset,
+      proxyNote),
+    account));
 }
 
 function hiddenBanners() {

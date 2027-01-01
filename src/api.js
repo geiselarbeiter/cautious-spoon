@@ -91,7 +91,7 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
     const user = me(req);
     return {
       proxyOrigin: config.proxyOrigin,
-      user: user && { name: user.name, role: user.role },
+      user: user && { name: user.name, role: user.role, expires: store.db.users[user.name].expires ?? null },
       wispPath: user ? `/wisp/${user.proxyToken}/` : "/wisp/",
       suggestions: store.db.suggestions,
       categories: library.categories,
@@ -117,7 +117,8 @@ export function registerApi(app, { config, store, wispRouter, getMeta = fetchMet
 
   app.post("/api/logout", async (req, reply) => {
     const user = me(req);
-    if (user) dropSessions(store, (key) => key === user.key);
+    // Auf Wunsch alle Geräte, sonst nur dieses.
+    if (user) dropSessions(store, (key, s) => (req.body?.all === true ? s.user === user.name : key === user.key));
     wispRouter.prune();
     reply.header("Set-Cookie", cookie("", 0));
     return { ok: true };

@@ -55,6 +55,12 @@ async function handle(event) {
   return inner ? Response.redirect(inner, 307) : $scramjetController.route(event);
 }
 
+// Anklopfen von der Proxy-Seite (siehe host.js).
+self.addEventListener("message", (event) => {
+  if (event.data?.simada === "ping") event.ports[0]?.postMessage("pong");
+  if (event.data?.simada === "claim") event.waitUntil(self.clients.claim());
+});
+
 // Nur Proxy-Adressen abfangen, alles andere lädt der Browser normal.
 self.addEventListener("fetch", (event) => {
   if (new URL(event.request.url).pathname.startsWith("/~/sj/")) event.respondWith(handle(event));

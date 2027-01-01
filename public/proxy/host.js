@@ -208,8 +208,15 @@
     else apply();
   }
 
+  // Beim Ersetzen des Dienstes bekommt er eine neue Adresse, sonst belebt Safari den alten wieder.
+  function workerUrl() {
+    let version = 0;
+    try { version = Number(localStorage.swVersion) || 0; } catch {}
+    return version ? `/sw2.js?v=${version}` : "/sw2.js";
+  }
+
   async function activeWorker() {
-    const registration = await navigator.serviceWorker.register("/sw2.js", { updateViaCache: "none" });
+    const registration = await navigator.serviceWorker.register(workerUrl(), { updateViaCache: "none" });
     // Erst auf ein anstehendes Update warten, sonst bindet sich der Tab an den alten Worker.
     await registration.update().catch(() => {});
     const pending = registration.installing || registration.waiting;
@@ -221,8 +228,117 @@
       });
     await navigator.serviceWorker.ready;
     while (navigator.serviceWorker.controller !== registration.active)
-      await new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r, { once: true }));
+      await new Promise((r) => {
+        navigator.serviceWorker.addEventListener("controllerchange", r, { once: true });
+        // Nach hartem Neuladen steuert der Dienst die Seite nicht, bis er darum gebeten wird.
+        registration.active?.postMessage({ simada: "claim" });
+      });
     return navigator.serviceWorker.controller;
+  }
+
+  // Fragt den Dienst, ob er läuft. Das weckt ihn zugleich und hält ihn wach.
+  function ping() {
+    return new Promise((resolve) => {
+      const worker = navigator.serviceWorker.controller;
+      if (!worker) return resolve(false);
+      const channel = new MessageChannel();
+      const done = (ok) => {
+        clearTimeout(timer);
+        channel.port1.close();
+        resolve(ok);
+      };
+      const timer = setTimeout(done, 2000, false);
+      channel.port1.onmessage = () => done(true);
+      worker.postMessage({ simada: "ping" }, [channel.port2]);
+    });
+  }
+
+  // Dienst abmelden; beim nächsten Laden wird er frisch eingerichtet. Daten bleiben erhalten.
+  async function dropWorker() {
+    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
+    try { localStorage.swVersion = Date.now(); } catch {}
+  }
+
+  // Alles auf der Proxy-Adresse löschen, auch Anmeldungen und Spielstände.
+  async function wipe() {
+    // Safari lässt einzelne Schritte gelegentlich hängen, deshalb jeweils mit Zeitlimit.
+    const attempt = (job) =>
+      Promise.race([job().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
+    await attempt(dropWorker);
+    await attempt(async () => {
+      for (const key of await caches.keys()) await caches.delete(key);
+    });
+    await attempt(async () =>
+      Promise.all((await indexedDB.databases()).map(({ name }) => new Promise((resolve) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = request.onerror = request.onblocked = resolve;
+      }))),
+    );
+    try {
+      localStorage.clear();
+      sessionStorage.clear();
+      localStorage.swVersion = Date.now();
+    } catch {}
+  }
+
+  // Stand der Selbstreparatur, übersteht das Neuladen dieser Seite.
+  const repair = {
+    read() {
+      try { return JSON.parse(sessionStorage.repair); } catch { return { step: 0, times: [] }; }
+    },
+    write(value) {
+      try { sessionStorage.repair = JSON.stringify(value); } catch {}
+    },
+    // Nächste Stufe. Häufen sich Ausfälle trotz Erfolgen, ebenfalls abbrechen statt endlos zu laden.
+    next() {
+      const times = this.read().times.filter((t) => Date.now() - t < 120000);
+      const step = times.length ? this.read().step + 1 : 1;
+      times.push(Date.now());
+      this.write({ step, times });
+      return times.length > 8 ? 4 : step;
+    },
+    succeeded() {
+      const value = this.read();
+      if (value.step) this.write({ ...value, step: 0 });
+    },
+  };
+
+  function giveUp() {
+    frame.element.hidden = true;
+    status.hidden = false;
+    const button = document.createElement("button");
+    button.textContent = "Proxy zurücksetzen";
+    button.onclick = async () => {
+      button.disabled = true;
+      await wipe();
+      location.reload();
+    };
+    status.replaceChildren(
+      "Der Proxy ließ sich nicht automatisch reparieren. Beim Zurücksetzen gehen Anmeldungen " +
+        "und Spielstände im Proxy verloren. ",
+      button,
+    );
+  }
+
+  // Eine Proxy-Adresse ist am Dienst vorbei beim Server gelandet. Stufenweise reparieren:
+  // 1. nur das Fenster neu laden, 2. den ganzen Proxy, 3. den Dienst ersetzen, 4. nachfragen.
+  async function recover() {
+    const step = repair.next();
+    const inner = frame.element.contentWindow;
+    // Die gewünschte Adresse merken, damit das Neuladen dort weitermacht.
+    try {
+      const url = decodeURIComponent(inner.location.pathname.split("/").pop());
+      if (/^https?:/.test(url) && permitted(url)) tell({ type: "url", url });
+    } catch {}
+    if (step === 1 && (await ping())) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      inner.location.reload();
+    } else if (step <= 2) {
+      location.reload();
+    } else if (step === 3) {
+      await dropWorker();
+      location.reload();
+    } else giveUp();
   }
 
   async function start(wispPath) {
@@ -260,6 +376,7 @@
         watch(target, client.url.href);
       } catch {}
       if (!isTopLevel) return;
+      repair.succeeded();
       const NativeFunction = target.Function;
       page = { window: target, client, run: (code) => new NativeFunction(code) };
       setTimeout(() => {
@@ -294,22 +411,17 @@
 
     document.body.append(frame.element);
     status.hidden = true;
+
+    // Safari beendet untätige Dienste; ein gelegentliches Anklopfen beugt Ausfällen vor.
+    const keepAwake = () => document.hidden || ping();
+    setInterval(keepAwake, 20000);
+    document.addEventListener("visibilitychange", keepAwake);
   }
 
-  // Eine Proxy-Adresse ist am Worker vorbei beim Server gelandet (siehe lost.js).
+  // Meldung von lost.js, siehe recover().
   window.addEventListener("message", (event) => {
     if (event.origin !== location.origin || !frame || event.source !== frame.element.contentWindow) return;
-    if (!event.data?.simadaLost) return;
-    // Einmal neu aufbauen; klappt das nicht, keine Endlosschleife.
-    if (Date.now() - Number(sessionStorage.getItem("lost") || 0) > 30000) {
-      sessionStorage.setItem("lost", Date.now());
-      location.reload();
-      return;
-    }
-    frame.element.hidden = true;
-    status.hidden = false;
-    status.textContent = `Der Hintergrunddienst des Proxys übernimmt nicht (aktiv: ${event.data.controlled ? "ja" : "nein"}). ` +
-      "Bitte die Website-Daten dieser Seite im Browser löschen.";
+    if (event.data?.simadaLost) recover().catch(() => giveUp());
   });
 
   let queue = Promise.resolve();
@@ -321,8 +433,12 @@
         if (type === "open") {
           allowed = domains ?? null;
           if (!frame) await start(wispPath);
+          await ping();
           if (permitted(url)) frame.go(url);
           check(url);
+        } else if (type === "reset") {
+          await wipe();
+          tell({ type: "reset-done" });
         } else if (type === "report" && !allowed) {
           tell({ type: "report", text: [navigator.userAgent, `Seite: ${lastUrl}`, ...log].join("\n") });
         } else if (type === "devtools" && frame && !allowed) {
