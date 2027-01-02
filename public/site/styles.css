@@ -141,6 +141,7 @@ dialog.report div{display:flex;gap:8px}
 .settings .panel>.hint{margin:10px 0}
 .settings .panel>.hint:empty{display:none}
 .settings select{margin-top:4px}
+.settings label.check{margin-bottom:8px}
 .setting+.setting{margin-top:16px}
 .setting>span{display:block;margin-bottom:6px}
 .choices,.buttons{display:flex;flex-wrap:wrap;gap:8px}

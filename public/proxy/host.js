@@ -13,6 +13,7 @@
   let lastUrl = "";
   let allowed = null; // null = angemeldet, sonst die freigegebenen Domains
   let devtools = false;
+  let lowRes = true; // Leistungsmodus
   let erudaSource = "";
 
   // Mitschrift für den Fehlerbericht: alle Fenster, auch eingebettete.
@@ -438,6 +439,13 @@
       // Scramjet benutzt diese Hilfsvariable stellenweise, ohne sie anzulegen (z. B. in
       // `return ({location} = o)`). Strenger Code bricht dann ab (TikTok-Anmeldung).
       if (!("$scramjet$temploc" in target)) target.$scramjet$temploc = undefined;
+      // Spiele richten ihre Zeichenfläche nach der Pixeldichte. Mit 1 statt 2 oder 3 rechnen
+      // sie nur ein Viertel bis ein Neuntel der Pixel.
+      if (lowRes) {
+        try {
+          Object.defineProperty(target, "devicePixelRatio", { configurable: true, get: () => 1, set() {} });
+        } catch {}
+      }
       try {
         watch(target, client.url.href);
       } catch {}
@@ -490,15 +498,27 @@
     if (event.data?.simadaLost) recover().catch(() => giveUp());
   });
 
+  // Dem Dienst mitteilen, ob Werbung durchgelassen wird.
+  async function setAds(allow) {
+    try {
+      const cache = await caches.open("simada-settings");
+      if (allow) await cache.put("/werbung-erlauben", new Response("1"));
+      else await cache.delete("/werbung-erlauben");
+      navigator.serviceWorker.controller?.postMessage({ simada: "ads" });
+    } catch {}
+  }
+
   let queue = Promise.resolve();
   window.addEventListener("message", (event) => {
     if (event.origin !== siteOrigin || event.source !== window.parent) return;
-    const { type, url, wispPath, domains } = event.data ?? {};
+    const { type, url, wispPath, domains, blockAds, performance: fast } = event.data ?? {};
     queue = queue.then(async () => {
       try {
         if (type === "open") {
           allowed = domains ?? null;
+          lowRes = fast !== false;
           if (!frame && !(await startSafely(wispPath))) return;
+          await setAds(blockAds === false);
           await ping();
           if (permitted(url)) frame.go(url);
           check(url);

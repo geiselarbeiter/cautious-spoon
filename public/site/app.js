@@ -30,6 +30,8 @@ const setting = {
   get accent() { return pref.get("accent", ACCENTS, "blau"); },
   get cards() { return pref.get("cards", SIZES, "normal"); },
   get history() { return pref.get("history", { on: 1, off: 1 }, "on") === "on"; },
+  get blockAds() { return pref.get("blockAds", { on: 1, off: 1 }, "on") === "on"; },
+  get performance() { return pref.get("performance", { on: 1, off: 1 }, "on") === "on"; },
 };
 
 function applyLook() {
@@ -192,6 +194,7 @@ function proxyView(target) {
   const open = (url) => send({
     type: "open", url, wispPath: state.wispPath,
     domains: state.user ? null : state.suggestions.flatMap((s) => s.domains),
+    blockAds: setting.blockAds, performance: setting.performance,
   });
   const address = h("input", { value: target, readonly: !state.user, "aria-label": "Adresse", spellcheck: "false" });
   const box = h("div", { class: "viewer" },
@@ -362,6 +365,13 @@ function settingsView() {
     type: "checkbox", checked: setting.history,
     onchange: () => pref.set("history", history.checked ? "on" : "off"),
   });
+  const toggle = (name, label) => {
+    const box = h("input", {
+      type: "checkbox", checked: setting[name],
+      onchange: () => pref.set(name, box.checked ? "on" : "off"),
+    });
+    return h("label", { class: "check" }, box, label);
+  };
   const startNote = status();
   const proxyNote = status();
   const reset = h("button", {
@@ -430,6 +440,9 @@ function settingsView() {
         }, "Geschlossene Hinweise zeigen")),
       startNote),
     card("Proxy",
+      toggle("blockAds", "Werbung und Tracker blockieren"),
+      toggle("performance", "Leistungsmodus (Spiele in geringerer Auflösung)"),
+      h("p", { class: "hint" }, "Beides spart Speicher und Rechenleistung. Schalte es aus, falls eine Seite nicht richtig läuft oder unscharf wirkt."),
       h("label", {}, "Suchmaschine (nur mit Konto)", select),
       h("p", { class: "hint" }, "Wenn Seiten im Proxy dauerhaft nicht laden, hilft Zurücksetzen."),
       reset,
