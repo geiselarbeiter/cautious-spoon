@@ -168,6 +168,32 @@
     }
   }
 
+  // Links und window.open, die einen neuen Tab wollen, bleiben im Proxy-Fenster. Ein neuer Tab
+  // zeigte nur die nackte Proxy-Adresse ohne Leiste. Echte Pop-ups (mit Größenangabe, etwa zum
+  // Anmelden) bleiben, weil sie mit der öffnenden Seite sprechen müssen.
+  function keepInWindow(target) {
+    const newTab = (name) => !name || String(name).toLowerCase() === "_blank";
+    const redirect = (element) => {
+      const name = element.getAttribute("target") ?? element.ownerDocument.querySelector("base[target]")?.getAttribute("target");
+      if (name && newTab(name)) element.setAttribute("target", "_self");
+    };
+    // Erst in der Bubble-Phase: Hat die Seite den Klick selbst behandelt, bleibt alles wie es ist.
+    for (const type of ["click", "auxclick"])
+      target.addEventListener(type, (event) => {
+        const link = event.target.closest?.("a[href], area[href]");
+        if (link && !event.defaultPrevented) redirect(link);
+      });
+    target.addEventListener("submit", (event) => {
+      if (!event.defaultPrevented) redirect(event.target);
+    });
+    const { open } = target;
+    target.open = function (url, name, features) {
+      const popup = String(features ?? "").split(",").some((f) => f.trim() && !/^no(opener|referrer)\b/i.test(f.trim()));
+      if (url && String(url) !== "about:blank" && newTab(name) && !popup) return open.call(this, url, "_self");
+      return open.apply(this, arguments);
+    };
+  }
+
   const permitted = (url) => {
     if (!allowed) return true;
     try {
@@ -425,7 +451,7 @@
       });
     });
     plugin.tap(frame.hooks.init.post, ({ window: target }) => {
-      for (const fix of [fixModuleOrder, fixRenamedLocation, fixAddressSelectors]) {
+      for (const fix of [fixModuleOrder, fixRenamedLocation, fixAddressSelectors, keepInWindow]) {
         try {
           fix(target);
         } catch (error) {
