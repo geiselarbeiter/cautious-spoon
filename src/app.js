@@ -13,6 +13,7 @@ import { createWispRouter } from "./wisp.js";
 const require = createRequire(import.meta.url);
 const libcurlPath = dirname(require.resolve("@mercuryworkshop/libcurl-transport"));
 const erudaPath = dirname(require.resolve("eruda"));
+const fontPath = join(dirname(require.resolve("@fontsource/barlow/package.json")), "files");
 
 export async function createApp(config, store, options = {}) {
   const wispRouter = createWispRouter(store, options);
@@ -42,6 +43,8 @@ export async function createApp(config, store, options = {}) {
   );
   registerApi(site.app, { config, store, wispRouter, getMeta: options.getMeta });
   site.app.register(fastifyStatic, { root: join(ROOT, "public/site") });
+  // Schrift selbst ausliefern: keine Anfragen an Google, und die CSP bleibt bei 'self'.
+  site.app.register(fastifyStatic, { root: fontPath, prefix: "/fonts/", decorateReply: false });
 
   const proxy = await build((path) =>
     path === "/host.html" || path.startsWith("/games/") || path.startsWith("/usergames/")
@@ -59,6 +62,7 @@ export async function createApp(config, store, options = {}) {
   );
   mount("/controller/", controllerPath);
   mount("/eruda/", erudaPath);
+  mount("/fonts/", fontPath);
   mount("/libcurl/", libcurlPath);
   mount("/games/", join(ROOT, "games"));
   mount("/usergames/", join(config.dataDir, "games"));
